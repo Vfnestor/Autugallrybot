@@ -1,6 +1,4 @@
 
-import logging
-
 from telegram import Update
 from telegram.ext import (
     Application,
@@ -10,8 +8,21 @@ from telegram.ext import (
 from app.config import Config, logger
 from app.database import Database
 
-from app.handlers.start import register_start_handlers
-from app.handlers.chat import register_chat_handlers
+from app.handlers.registration import (
+    register_registration_handlers
+)
+
+from app.handlers.profile import (
+    register_profile_handlers
+)
+
+from app.handlers.start import (
+    register_start_handlers
+)
+
+from app.handlers.chat import (
+    register_chat_handlers
+)
 
 
 async def post_init(application: Application):
@@ -27,11 +38,11 @@ async def post_init(application: Application):
     bot_info = await application.bot.get_me()
 
     logger.info(
-        "Bot connected successfully: @%s",
+        "Bot connected: @%s",
         bot_info.username
     )
 
-    logger.info("Application initialized.")
+    logger.info("Database initialized.")
 
 
 async def post_shutdown(application: Application):
@@ -44,7 +55,7 @@ async def post_shutdown(application: Application):
 
         await db.close()
 
-    logger.info("Application stopped.")
+    logger.info("Database connection closed.")
 
 
 async def error_handler(
@@ -52,8 +63,8 @@ async def error_handler(
     context: ContextTypes.DEFAULT_TYPE
 ):
 
-    logger.exception(
-        "Unhandled application error:",
+    logger.error(
+        "Unhandled application error",
         exc_info=context.error
     )
 
@@ -61,8 +72,6 @@ async def error_handler(
 def main():
 
     Config.validate()
-
-    logger.info("Loading application...")
 
     application = (
         Application.builder()
@@ -76,13 +85,20 @@ def main():
         .build()
     )
 
-    # User commands and menus
+    # Registration conversation must be registered
+    # before general callback handlers.
+
+    register_registration_handlers(application)
+
+    # Profile display and navigation
+    register_profile_handlers(application)
+
+    # Main menu and start command
     register_start_handlers(application)
 
-    # Group chat schedule
+    # Group moderation
     register_chat_handlers(application)
 
-    # Global error handler
     application.add_error_handler(error_handler)
 
     logger.info("Bot is ready.")
