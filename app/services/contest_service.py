@@ -1,0 +1,401 @@
+
+from datetime import datetime
+
+from app.config import Config
+from app.services.image_service import ImageService
+
+
+class ContestService:
+
+    def __init__(self, db):
+        self.db = db
+
+    async def get_active_contest(self):
+
+        return await self.db.fetchrow(
+            """
+            SELECT *
+            FROM contests
+            WHERE status = 'active'
+              AND starts_at <= NOW()
+              AND submissions_close_at > NOW()
+            ORDER BY starts_at DESC
+            LIMIT 1
+            """
+        )
+
+    async def get_current_contest(self):
+
+        return await self.db.fetchrow(
+            """
+            SELECT *
+            FROM contests
+            WHERE status IN ('active', 'judging', 'completed')
+            ORDER BY starts_at DESC
+            LIMIT 1
+            """
+        )
+
+    async def get_user_photo_count(
+        self,
+        contest_id,
+        user_id
+    ):
+
+        return await self.db.fetchrow(
+            """
+            SELECT COUNT(*) AS total
+            FROM submissions
+            WHERE contest_id = $1
+              AND user_id = $2
+              AND status != 'deleted'
+            """,
+            contest_id,
+            user_id
+        )
+
+    async def join_contest(
+        self,
+        contest_id,
+        user_id
+    ):
+
+        contest = await self.get_active_contest()
+
+        if not contest or contest["id"] != contest_id:
+            raise ValueError(
+                "ثبت‌نام در این مسابقه امکان‌پذیر نیست."
+            )
+
+        profile = await self.db.fetchrow(
+            """
+            SELECT artistic_name, full_name, age, email
+            FROM users
+            WHERE telegram_id = $1
+            AND is_active = TRUE
+            """,
+            user_id
+        )
+
+        if not profile or not all([
+            profile["artistic_name"],
+            profile["full_name"],
+            profile["age"],
+            profile["email"]
+        ]):
+
+            raise ValueError(
+                "ابتدا باید پروفایل خود را تکمیل کنید."
+            )
+
+        return True
+
+    async def add_submission(
+        self,
+        contest_id,
+        user_id,
+        file_id,
+        file_unique_id,
+        image_data
+    ):
+
+        async with self.db.pool.acquire() as connection:
+
+            async with connection.transaction():
+
+                # Lock the user row to prevent concurrent
+                # submissions from exceeding the limit.
+
+                user = await connection.fetchrow(
+                    """
+                    SELECT telegram_id
+                    FROM users
+                    WHERE telegram_id = $1
+                    AND is_active = TRUE
+                    FOR UPDATE
+                    """,
+                    user_id
+                )
+
+                if not user:
+                    raise ValueError(
+                        "پروفایل کاربر معتبر نیست."
+                    )
+
+                contest = await connection.fetchrow(
+                    """
+                    SELECT id
+                    FROM contests
+                    WHERE id = $1
+                      AND status = 'active'
+                      AND starts_at <= NOW()
+                      AND submissions_close_at > NOW()
+                    FOR UPDATE
+                    """,
+                    contest_id
+                )
+
+                if not contest:
+                    raise ValueError(
+                        "مهلت ارسال عکس به پایان رسیده است."
+                    )
+
+                count = await connection.fetchval(
+                    """
+                    SELECT COUNT(*)
+                    FROM submissions
+                    WHERE contest_id = $1
+                      AND user_id = $2
+                      AND status != 'deleted'
+                    """,
+                    contest_id,
+                    user_id
+                )
+
+                if count >= Config.MAX_PHOTOS_PER_USER:
+                    raise ValueError(
+                        "شما قبلاً سه عکس ارسال کرده‌اید."
+                    )
+
+                duplicate_file = await connection.fetchrow(
+                    """
+                    SELECT id
+                    FROM submissions
+                    WHERE contest_id = $1
+                      AND file_unique_id = $2
+                      AND status != 'deleted'
+                    LIMIT 1
+                    """,
+                    contest_id,
+                    file_unique_id
+                )
+
+                if duplicate_file:
+                    raise ValueError(
+                        "این عکس قبلاً در مسابقه ارسال شده است."
+                    )
+
+                existing_hashes = await connection.fetch(
+                    """
+                    SELECT id, perceptual_hash
+                    FROM submissions
+                    WHERE contest_id = $1
+                      AND status != 'deleted'
+                      AND perceptual_hash IS NOT NULL
+                    """,
+                    contest_id
+                )
+
+                for existing in existing_hashes:
+
+                    if ImageService.is_similar(
+                        image_data["perceptual_hash"],
+                        existing["perceptual_hash"]
+                    ):
+
+                        raise ValueError(
+                            "تصویری بسیار مشابه قبلاً در مسابقه ثبت شده است."
+                        )
+
+                submission = await connection.fetchrow(
+                    """
+                    INSERT INTO submissions (
+                        contest_id,
+                        user_id,
+                        file_id,
+                        file_unique_id,
+                        file_hash,
+                        perceptual_hash,
+                        image_width,
+                        image_height,
+                        status
+                    )
+                    VALUES (
+                        $1, $2, $3, $4, $5, $6, $7, $8,
+                        'submitted'
+                    )
+                    RETURNING id, created_at
+                    """,
+                    contest_id,
+                    user_id,
+                    file_id,
+                    file_unique_id,
+                    image_data["sha256"],
+                    image_data["perceptual_hash"],
+                    image_data["width"],
+                    image_data["height"]
+                )
+
+                return submission
+
+    async def get_user_submissions(
+        self,
+        contest_id,
+        user_id
+    ):
+
+        return await self.db.fetch(
+            """
+            SELECT
+                s.id,
+                s.file_id,
+                s.created_at,
+                s.status,
+                c.title AS contest_title,
+                c.theme AS contest_theme
+            FROM submissions s
+            JOIN contests c
+              ON c.id = s.contest_id
+            WHERE s.contest_id = $1
+              AND s.user_id = $2
+              AND s.status != 'deleted'
+            ORDER BY s.created_at ASC
+            """,
+            contest_id,
+            user_id
+        )
+
+    async def get_personal_archive(
+        self,
+        user_id,
+        page=0,
+        page_size=5
+    ):
+
+        offset = page * page_size
+
+        rows = await self.db.fetch(
+            """
+            SELECT
+                s.id,
+                s.file_id,
+                s.created_at,
+                s.final_score,
+                s.final_rank,
+                c.title AS contest_title,
+                c.theme AS contest_theme,
+                c.status AS contest_status
+            FROM submissions s
+            JOIN contests c
+              ON c.id = s.contest_id
+            WHERE s.user_id = $1
+              AND s.status != 'deleted'
+            ORDER BY s.created_at DESC
+            LIMIT $2 OFFSET $3
+            """,
+            user_id,
+            page_size,
+            offset
+        )
+
+        total = await self.db.fetchval(
+            """
+            SELECT COUNT(*)
+            FROM submissions
+            WHERE user_id = $1
+              AND status != 'deleted'
+            """,
+            user_id
+        )
+
+        return rows, total
+
+    async def delete_submission(
+        self,
+        submission_id,
+        user_id
+    ):
+
+        result = await self.db.fetchrow(
+            """
+            UPDATE submissions AS s
+            SET
+                status = 'deleted',
+                updated_at = NOW()
+            FROM contests AS c
+            WHERE s.id = $1
+              AND s.user_id = $2
+              AND s.contest_id = c.id
+              AND s.status = 'submitted'
+              AND c.status = 'active'
+              AND c.submissions_close_at > NOW()
+            RETURNING s.id
+            """,
+            submission_id,
+            user_id
+        )
+
+        if not result:
+
+            raise ValueError(
+                "این عکس قابل حذف نیست یا متعلق به شما نیست."
+            )
+
+        return True
+
+    async def get_contest_by_id(self, contest_id):
+
+        return await self.db.fetchrow(
+            """
+            SELECT *
+            FROM contests
+            WHERE id = $1
+            """,
+            contest_id
+        )
+
+    async def create_contest(
+        self,
+        title,
+        theme,
+        description,
+        rules,
+        starts_at,
+        submissions_close_at
+    ):
+
+        if starts_at >= submissions_close_at:
+            raise ValueError(
+                "زمان پایان باید بعد از زمان شروع باشد."
+            )
+
+        async with self.db.pool.acquire() as connection:
+
+            async with connection.transaction():
+
+                existing = await connection.fetchrow(
+                    """
+                    SELECT id
+                    FROM contests
+                    WHERE status IN ('active', 'judging')
+                    LIMIT 1
+                    FOR UPDATE
+                    """
+                )
+
+                if existing:
+                    raise ValueError(
+                        "ابتدا مسابقه فعال قبلی را ببندید."
+                    )
+
+                return await connection.fetchrow(
+                    """
+                    INSERT INTO contests (
+                        title,
+                        theme,
+                        description,
+                        rules,
+                        starts_at,
+                        submissions_close_at,
+                        status
+                    )
+                    VALUES ($1, $2, $3, $4, $5, $6, 'active')
+                    RETURNING *
+                    """,
+                    title,
+                    theme,
+                    description,
+                    rules,
+                    starts_at,
+                    submissions_close_at
+                )
