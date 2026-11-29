@@ -1,2 +1,7 @@
-aiogram==3.4.1
-python-dotenv
+
+python-telegram-bot[job-queue]==22.5
+asyncpg==0.30.0
+python-dotenv==1.2.1
+openai>=2.0.0
+Pillow>=11.0.0
+ImageHash>=4.3.2
