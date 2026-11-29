@@ -1,4 +1,12 @@
 
+# این importها را به ابتدای app/handlers/contest.py اضافه کن
+
+from datetime import datetime
+
+from telegram.ext import CommandHandler
+
+from app.config import Config
+
 from telegram import Update
 from telegram.ext import (
     ContextTypes,
