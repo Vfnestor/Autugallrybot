@@ -1,4 +1,3 @@
-
 import asyncpg
 import logging
 
@@ -34,7 +33,7 @@ CREATE TABLE IF NOT EXISTS contests (
     submissions_close_at TIMESTAMPTZ NOT NULL,
     judging_at TIMESTAMPTZ,
     results_at TIMESTAMPTZ,
-    status VARCHAR(30) DEFAULT 'draft',
+    status VARCHAR(30) DEFAULT 'scheduled',
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -67,9 +66,23 @@ CREATE TABLE IF NOT EXISTS submissions (
 
     status VARCHAR(30) DEFAULT 'submitted',
 
-    created_at TIMESTAMPTZ DEFAULT NOW(),
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
 
-    UNIQUE(contest_id, file_unique_id)
+
+CREATE TABLE IF NOT EXISTS registrations (
+
+    id BIGSERIAL PRIMARY KEY,
+
+    contest_id BIGINT NOT NULL
+        REFERENCES contests(id) ON DELETE CASCADE,
+
+    user_id BIGINT NOT NULL
+        REFERENCES users(telegram_id) ON DELETE CASCADE,
+
+    status VARCHAR(30) NOT NULL DEFAULT 'active',
+
+    created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
 
@@ -86,6 +99,44 @@ ADD COLUMN IF NOT EXISTS image_height INTEGER;
 
 ALTER TABLE submissions
 ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
+
+ALTER TABLE submissions
+ADD COLUMN IF NOT EXISTS judge_notes TEXT;
+
+ALTER TABLE submissions
+ADD COLUMN IF NOT EXISTS ai_criteria_scores JSONB;
+
+ALTER TABLE submissions
+ADD COLUMN IF NOT EXISTS model_version VARCHAR(100);
+
+ALTER TABLE submissions
+ADD COLUMN IF NOT EXISTS judged_at TIMESTAMPTZ;
+
+-- The old table-level UNIQUE counted deleted rows too, so re-sending a
+-- deleted photo failed. Replace it with a partial unique index.
+ALTER TABLE submissions
+DROP CONSTRAINT IF EXISTS submissions_contest_id_file_unique_id_key;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_submissions_active_file
+ON submissions(contest_id, file_unique_id)
+WHERE status != 'deleted';
+
+-- Contest status values
+UPDATE contests SET status = 'scheduled' WHERE status = 'draft';
+
+ALTER TABLE contests
+ALTER COLUMN status SET DEFAULT 'scheduled';
+
+ALTER TABLE contests
+DROP CONSTRAINT IF EXISTS chk_contests_status;
+
+ALTER TABLE contests
+ADD CONSTRAINT chk_contests_status
+CHECK (status IN ('scheduled', 'active', 'judging', 'completed', 'cancelled'));
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_registrations_active
+ON registrations(contest_id, user_id)
+WHERE status = 'active';
 
 
 CREATE TABLE IF NOT EXISTS awards (
