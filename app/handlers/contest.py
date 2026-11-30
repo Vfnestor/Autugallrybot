@@ -45,9 +45,16 @@ async def show_contest(
 
         return
 
+    user_id = update.effective_user.id
+
     count = await service.get_user_photo_count(
         contest["id"],
-        update.effective_user.id
+        user_id
+    )
+
+    registered = await service.is_registered(
+        contest["id"],
+        user_id
     )
 
     max_photos = Config.MAX_PHOTOS_PER_USER
@@ -57,10 +64,21 @@ async def show_contest(
         max_photos - count["total"]
     )
 
+    if registered:
+        status_line = "✅ شما در این مسابقه ثبت‌نام کرده‌اید."
+    else:
+        status_line = (
+            "⚠️ هنوز وارد مسابقه نشده‌اید.\n"
+            "برای ارسال عکس ابتدا «ورود به مسابقه» را بزنید."
+        )
+
     text = f"""
 📸 مسابقه هفتگی عکاسی
 
 🏆 {contest['title']}
+
+🧾 وضعیت شما:
+{status_line}
 
 🎯 موضوع مسابقه:
 {contest['theme']}
@@ -81,7 +99,7 @@ async def show_contest(
 
     await query.message.reply_text(
         text,
-        reply_markup=contest_menu()
+        reply_markup=contest_menu(registered)
     )
 
 
@@ -141,7 +159,53 @@ async def join_contest(
         await query.message.reply_text(
             "🎉 شما با موفقیت وارد مسابقه شدید!\n\n"
             f"اکنون می‌توانید حداکثر {Config.MAX_PHOTOS_PER_USER} عکس ارسال کنید.",
-            reply_markup=contest_menu()
+            reply_markup=contest_menu(True)
+        )
+
+    except ValueError as error:
+
+        await query.message.reply_text(
+            f"⚠️ {error}"
+        )
+
+
+async def leave_contest(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
+
+    query = update.callback_query
+
+    await query.answer()
+
+    if update.effective_chat.type != "private":
+        return
+
+    db = context.application.bot_data["db"]
+
+    service = ContestService(db)
+
+    contest = await service.get_active_contest()
+
+    if not contest:
+
+        await query.message.reply_text(
+            "در حال حاضر مسابقه فعالی وجود ندارد."
+        )
+
+        return
+
+    try:
+
+        await service.leave_contest(
+            contest["id"],
+            update.effective_user.id
+        )
+
+        await query.message.reply_text(
+            "✅ ثبت‌نام شما در مسابقه لغو شد.\n"
+            "هر زمان تا پایان مهلت می‌توانید دوباره وارد شوید.",
+            reply_markup=contest_menu(False)
         )
 
     except ValueError as error:
@@ -178,7 +242,8 @@ async def send_photo_prompt(
     await query.message.reply_text(
         "📷 عکس خود را همین‌جا به‌صورت «عکس» (Photo، نه File) ارسال کنید.\n\n"
         f"🎯 موضوع: {contest['theme']}\n"
-        f"📌 حداکثر تعداد: {Config.MAX_PHOTOS_PER_USER} عکس"
+        f"📌 حداکثر تعداد: {Config.MAX_PHOTOS_PER_USER} عکس\n"
+        f"📦 حداکثر حجم: {Config.MAX_FILE_SIZE_MB} مگابایت"
     )
 
 
@@ -210,6 +275,13 @@ def register_contest_handlers(application):
         CallbackQueryHandler(
             join_contest,
             pattern=r"^contest:join$"
+        )
+    )
+
+    application.add_handler(
+        CallbackQueryHandler(
+            leave_contest,
+            pattern=r"^contest:leave$"
         )
     )
 
