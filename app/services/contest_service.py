@@ -1,6 +1,9 @@
+from datetime import datetime, timezone
+
 import asyncpg
 
 from app.config import Config
+from app.services.audit_service import AuditService
 from app.services.image_service import ImageService
 
 
@@ -16,6 +19,11 @@ ALLOWED_STATUS_TRANSITIONS = {
 class ContestService:
     def __init__(self, db):
         self.db = db
+        self.audit = AuditService(db)
+
+    @staticmethod
+    def allowed_transitions(status):
+        return ALLOWED_STATUS_TRANSITIONS.get(status, set())
 
     async def get_active_contest(self):
         return await self.db.fetchrow(
@@ -39,6 +47,30 @@ class ContestService:
             ORDER BY starts_at DESC
             LIMIT 1
             """
+        )
+
+    async def list_contests(self, limit=10):
+        limit = min(max(1, limit), 50)
+        return await self.db.fetch(
+            """
+            SELECT id, title, status, starts_at
+            FROM contests
+            ORDER BY starts_at DESC
+            LIMIT $1
+            """,
+            limit,
+        )
+
+    async def get_contest_stats(self, contest_id):
+        return await self.db.fetchrow(
+            """
+            SELECT
+                (SELECT COUNT(*) FROM registrations
+                 WHERE contest_id = $1 AND status = 'active') AS registrations,
+                (SELECT COUNT(*) FROM submissions
+                 WHERE contest_id = $1 AND status != 'deleted') AS submissions
+            """,
+            contest_id,
         )
 
     async def get_user_photo_count(self, contest_id, user_id):
@@ -107,25 +139,58 @@ class ContestService:
             raise ValueError("لغو ثبت‌نام ممکن نیست؛ مسابقه شروع شده یا ثبت‌نامی وجود ندارد.")
         return True
 
-    async def update_contest_status(self, contest_id, new_status):
+    async def update_contest_status(self, contest_id, new_status, actor_id=None):
         async with self.db.pool.acquire() as connection:
             async with connection.transaction():
                 current = await connection.fetchrow(
-                    "SELECT status FROM contests WHERE id = $1 FOR UPDATE",
+                    """
+                    SELECT status, submissions_close_at
+                    FROM contests
+                    WHERE id = $1
+                    FOR UPDATE
+                    """,
                     contest_id,
                 )
                 if not current:
                     raise ValueError("مسابقه پیدا نشد.")
-                allowed = ALLOWED_STATUS_TRANSITIONS.get(current["status"], set())
+
+                allowed = self.allowed_transitions(current["status"])
                 if new_status not in allowed:
                     raise ValueError(
                         f"انتقال از «{current['status']}» به «{new_status}» مجاز نیست."
                     )
-                return await connection.fetchrow(
+
+                if new_status == "active":
+                    if current["submissions_close_at"] <= datetime.now(timezone.utc):
+                        raise ValueError("مهلت ارسال این مسابقه گذشته است.")
+                    other = await connection.fetchrow(
+                        """
+                        SELECT id FROM contests
+                        WHERE status IN ('active', 'judging') AND id != $1
+                        LIMIT 1
+                        FOR UPDATE
+                        """,
+                        contest_id,
+                    )
+                    if other:
+                        raise ValueError("ابتدا مسابقه فعال قبلی را ببندید.")
+
+                updated = await connection.fetchrow(
                     "UPDATE contests SET status = $2 WHERE id = $1 RETURNING *",
                     contest_id,
                     new_status,
                 )
+
+                if actor_id is not None:
+                    await self.audit.log(
+                        actor_id,
+                        "contest.status_change",
+                        "contest",
+                        contest_id,
+                        {"from": current["status"], "to": new_status},
+                        connection=connection,
+                    )
+                return updated
 
     async def add_submission(
         self, contest_id, user_id, file_id, file_unique_id, image_data
@@ -288,28 +353,51 @@ class ContestService:
         )
 
     async def create_contest(
-        self, title, theme, description, rules, starts_at, submissions_close_at
+        self,
+        title,
+        theme,
+        description,
+        rules,
+        starts_at,
+        submissions_close_at,
+        judging_at=None,
+        results_at=None,
+        actor_id=None,
     ):
         if starts_at >= submissions_close_at:
             raise ValueError("زمان پایان باید بعد از زمان شروع باشد.")
+        if judging_at is not None and judging_at < submissions_close_at:
+            raise ValueError("زمان داوری باید بعد از پایان مهلت ارسال باشد.")
+        results_floor = judging_at or submissions_close_at
+        if results_at is not None and results_at < results_floor:
+            raise ValueError("زمان اعلام نتایج باید بعد از زمان داوری باشد.")
+
+        now = datetime.now(timezone.utc)
+        if submissions_close_at <= now:
+            raise ValueError("مهلت ارسال نباید در گذشته باشد.")
+
+        status = "active" if starts_at <= now else "scheduled"
+
         async with self.db.pool.acquire() as connection:
             async with connection.transaction():
-                existing = await connection.fetchrow(
-                    """
-                    SELECT id FROM contests
-                    WHERE status IN ('active', 'judging')
-                    LIMIT 1 FOR UPDATE
-                    """
-                )
-                if existing:
-                    raise ValueError("ابتدا مسابقه فعال قبلی را ببندید.")
-                return await connection.fetchrow(
+                if status == "active":
+                    existing = await connection.fetchrow(
+                        """
+                        SELECT id FROM contests
+                        WHERE status IN ('active', 'judging')
+                        LIMIT 1 FOR UPDATE
+                        """
+                    )
+                    if existing:
+                        raise ValueError("ابتدا مسابقه فعال قبلی را ببندید.")
+
+                contest = await connection.fetchrow(
                     """
                     INSERT INTO contests (
                         title, theme, description, rules, starts_at,
-                        submissions_close_at, status
+                        submissions_close_at, judging_at, results_at, status
                     )
-                    VALUES ($1, $2, $3, $4, $5, $6, 'active')
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
                     RETURNING *
                     """,
                     title,
@@ -318,4 +406,18 @@ class ContestService:
                     rules,
                     starts_at,
                     submissions_close_at,
+                    judging_at,
+                    results_at,
+                    status,
                 )
+
+                if actor_id is not None:
+                    await self.audit.log(
+                        actor_id,
+                        "contest.create",
+                        "contest",
+                        contest["id"],
+                        {"title": title, "status": status},
+                        connection=connection,
+                    )
+                return contest
