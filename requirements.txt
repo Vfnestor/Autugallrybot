@@ -3,3 +3,4 @@ asyncpg==0.30.0
 python-dotenv==1.2.1
 Pillow>=11.0.0,<12
 ImageHash>=4.3.2,<5
+jdatetime>=5.0.0,<6
