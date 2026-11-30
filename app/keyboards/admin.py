@@ -62,19 +62,19 @@ def contests_list_keyboard(contests):
 def contest_detail_keyboard(contest_id, allowed_statuses, can_edit=False, status=None):
     rows = []
     if status == "judging":
-        rows.append([
-            InlineKeyboardButton(
-                "⚖️ اجرای داوری / ادامه",
-                callback_data=f"admin:jrun:{contest_id}",
-            )
-        ])
-    if status in ("judging", "completed"):
-        rows.append([
-            InlineKeyboardButton(
-                "📊 وضعیت داوری",
-                callback_data=f"admin:jstat:{contest_id}",
-            )
-        ])
+        rows += [
+            [InlineKeyboardButton("⚖️ اجرای داوری / ادامه", callback_data=f"admin:jrun:{contest_id}")],
+            [InlineKeyboardButton("📊 وضعیت داوری", callback_data=f"admin:jstat:{contest_id}")],
+            [InlineKeyboardButton("🎯 انتخاب آثار برتر", callback_data=f"admin:fin:{contest_id}")],
+            [InlineKeyboardButton("🏅 آثار برتر و اصلاح امتیاز", callback_data=f"admin:top:{contest_id}")],
+            [InlineKeyboardButton("🔢 تعیین رتبه نهایی", callback_data=f"admin:rank:{contest_id}")],
+            [InlineKeyboardButton("📣 انتشار نتایج", callback_data=f"admin:pub:{contest_id}")],
+        ]
+    elif status == "completed":
+        rows += [
+            [InlineKeyboardButton("📊 وضعیت داوری", callback_data=f"admin:jstat:{contest_id}")],
+            [InlineKeyboardButton("🏅 آثار برتر", callback_data=f"admin:top:{contest_id}")],
+        ]
     if can_edit:
         rows.append([
             InlineKeyboardButton(
@@ -121,4 +121,52 @@ def confirm_status_keyboard(contest_id, new_status):
                 callback_data=f"admin:view:{contest_id}",
             ),
         ]
+    ])
+
+
+def confirm_keyboard(yes_data, no_data):
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("✅ تأیید", callback_data=yes_data),
+            InlineKeyboardButton("❌ انصراف", callback_data=no_data),
+        ]
+    ])
+
+
+def finalists_keyboard(rows, contest_id):
+    buttons = []
+    for position, row in enumerate(rows, 1):
+        name = row["artistic_name"] or "—"
+        if len(name) > 16:
+            name = name[:15] + "…"
+        buttons.append([
+            InlineKeyboardButton(
+                f"{position}. {name} ({row['final_score']})",
+                callback_data=f"admin:sub:{row['id']}",
+            )
+        ])
+    buttons.append([
+        InlineKeyboardButton("🔙 صفحه مسابقه", callback_data=f"admin:view:{contest_id}")
+    ])
+    return InlineKeyboardMarkup(buttons)
+
+
+def finalist_detail_keyboard(submission_id, contest_id, can_adjust):
+    rows = []
+    if can_adjust:
+        rows.append([
+            InlineKeyboardButton(
+                "✏️ اصلاح امتیاز",
+                callback_data=f"admin:adj:{submission_id}",
+            )
+        ])
+    rows.append([
+        InlineKeyboardButton("🏅 فهرست آثار برتر", callback_data=f"admin:top:{contest_id}")
+    ])
+    return InlineKeyboardMarkup(rows)
+
+
+def adjust_abort_keyboard():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("❌ انصراف", callback_data="admin:adjabort")]
     ])
