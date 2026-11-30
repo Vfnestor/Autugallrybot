@@ -29,6 +29,8 @@ from app.services.contest_admin_service import (
     ContestAdminService,
 )
 from app.services.contest_service import ContestService
+from app.services.judging.base import ProviderConfigError
+from app.services.judging_service import JudgingService
 from app.utils import format_dt_both, parse_datetime
 
 
@@ -51,6 +53,14 @@ TEXT_LIMITS = {
     "theme": (3, 500),
     "description": (1, 2000),
     "rules": (1, 3000),
+}
+
+RUN_STATUS_LABELS = {
+    "running": "🔄 در حال اجرا",
+    "completed": "✅ کامل",
+    "partial": "⚠️ ناقص",
+    "interrupted": "⛔ قطع‌شده",
+    "failed": "❌ ناموفق",
 }
 
 DATE_HINT = (
@@ -181,7 +191,9 @@ async def _show_contest(update, context, contest_id):
     )
     await update.effective_message.reply_text(
         text,
-        reply_markup=contest_detail_keyboard(contest_id, allowed, can_edit),
+        reply_markup=contest_detail_keyboard(
+            contest_id, allowed, can_edit, contest["status"]
+        ),
     )
 
 
@@ -234,6 +246,74 @@ async def confirm_status_change(update: Update, context: ContextTypes.DEFAULT_TY
         return
     await update.effective_message.reply_text("✅ وضعیت مسابقه تغییر کرد.")
     await _show_contest(update, context, contest_id)
+
+
+# ---------------------------------------------------------------------------
+# AI judging
+# ---------------------------------------------------------------------------
+
+@admin_only
+async def run_judging(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    contest_id = int(query.data.split(":")[2])
+
+    service = JudgingService(context.application.bot_data["db"], context.bot)
+    try:
+        run_id, total = await service.start_run(
+            contest_id, actor_id=update.effective_user.id
+        )
+    except ProviderConfigError as error:
+        await update.effective_message.reply_text(
+            f"⚠️ تنظیمات هوش مصنوعی کامل نیست:\n{error}"
+        )
+        return
+    except ValueError as error:
+        await update.effective_message.reply_text(f"⚠️ {error}")
+        return
+    except Exception:
+        logger.exception("Could not start judging run")
+        await update.effective_message.reply_text("❌ شروع داوری با مشکل مواجه شد.")
+        return
+
+    # Runs in the background so the bot keeps answering other updates.
+    context.application.create_task(
+        service.run(run_id, contest_id, notify_chat_id=update.effective_chat.id),
+        update=update,
+    )
+    await update.effective_message.reply_text(
+        f"⚖️ داوری شروع شد ({total} اثر).\n"
+        "پس از پایان برایتان پیام می‌فرستم. پیشرفت را با «وضعیت داوری» ببینید."
+    )
+
+
+@admin_only
+async def judging_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    contest_id = int(query.data.split(":")[2])
+
+    service = JudgingService(context.application.bot_data["db"], context.bot)
+    counts, last_run = await service.get_status(contest_id)
+
+    lines = [
+        f"📊 وضعیت داوری مسابقه {contest_id}",
+        "",
+        f"✅ داوری‌شده: {counts['done']}",
+        f"⏳ در انتظار: {counts['pending']}",
+        f"🔄 در حال پردازش: {counts['processing']}",
+        f"❌ ناموفق: {counts['failed']}",
+    ]
+    if last_run:
+        lines += [
+            "",
+            f"آخرین اجرا: {RUN_STATUS_LABELS.get(last_run['status'], last_run['status'])}",
+            f"شروع: {format_dt_both(last_run['started_at'])}",
+            f"موفق/ناموفق: {last_run['succeeded']} / {last_run['failed']}",
+        ]
+        if last_run["note"]:
+            lines.append(f"توضیح: {_clip(last_run['note'], 200)}")
+    await update.effective_message.reply_text("\n".join(lines))
 
 
 # ---------------------------------------------------------------------------
@@ -634,6 +714,8 @@ def register_admin_handlers(application):
     application.add_handler(CallbackQueryHandler(list_contests, pattern=r"^admin:list$"))
     application.add_handler(CallbackQueryHandler(view_contest, pattern=r"^admin:view:\d+$"))
     application.add_handler(CallbackQueryHandler(edit_menu, pattern=r"^admin:edit:\d+$"))
+    application.add_handler(CallbackQueryHandler(run_judging, pattern=r"^admin:jrun:\d+$"))
+    application.add_handler(CallbackQueryHandler(judging_status, pattern=r"^admin:jstat:\d+$"))
     application.add_handler(
         CallbackQueryHandler(ask_status_change, pattern=r"^admin:set:\d+:[a-z]+$")
     )
