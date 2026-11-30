@@ -1,14 +1,12 @@
-
-from datetime import datetime
-
 from telegram import Update
 from telegram.ext import ContextTypes, MessageHandler, CallbackQueryHandler, filters
 
 from app.config import Config, logger
+from app.keyboards.contest import submission_actions, archive_navigation
 from app.services.contest_service import ContestService
 from app.services.image_service import ImageService
 from app.services.profile_service import ProfileService
-from app.keyboards.contest import submission_actions, archive_navigation
+from app.utils import format_dt
 
 
 async def receive_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -51,7 +49,7 @@ async def receive_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         updated_count = await service.get_user_photo_count(contest["id"], user.id)
         await message.reply_text(
-            f"✅ عکس شما با موفق��ت ثبت شد.\n\n"
+            f"✅ عکس شما با موفقیت ثبت شد.\n\n"
             f"🆔 کد اثر: {submission['id']}\n\n"
             f"📷 تعداد آثار ثبت‌شده: {updated_count['total']} از {Config.MAX_PHOTOS_PER_USER}\n\n"
             f"🎯 موضوع: {contest['theme']}\n\nممنون از شرکت شما در مسابقه.",
@@ -83,7 +81,7 @@ async def show_my_submissions(update: Update, context: ContextTypes.DEFAULT_TYPE
     for item in submissions:
         await query.message.reply_photo(
             photo=item["file_id"],
-            caption=f"🆔 کد اثر: {item['id']}\n📅 تاریخ ارسال: {item['created_at'].strftime('%Y/%m/%d %H:%M')}",
+            caption=f"🆔 کد اثر: {item['id']}\n📅 تاریخ ارسال: {format_dt(item['created_at'])}",
             reply_markup=submission_actions(item["id"]),
         )
 
@@ -131,18 +129,24 @@ async def show_archive(update: Update, context: ContextTypes.DEFAULT_TYPE, page=
     )
 
 
+async def archive_first_page(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await show_archive(update, context, page=0)
+
+
 async def archive_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     try:
         page = int(query.data.split(":")[2])
-        await show_archive(update, context, page)
     except (ValueError, IndexError):
         await query.answer("شماره صفحه معتبر نیست.", show_alert=True)
+        return
+    await show_archive(update, context, page)
 
 
 def register_submission_handlers(application):
     application.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.PHOTO, receive_photo))
     application.add_handler(CallbackQueryHandler(show_my_submissions, pattern=r"^contest:my$"))
     application.add_handler(CallbackQueryHandler(delete_submission, pattern=r"^contest:delete:\d+$"))
-    application.add_handler(CallbackQueryHandler(lambda update, context: show_archive(update, context, page=0), pattern=r"^contest:archive$"))
+    application.add_handler(CallbackQueryHandler(archive_first_page, pattern=r"^contest:archive$"))
+    application.add_handler(CallbackQueryHandler(archive_first_page, pattern=r"^menu:my_photos$"))
     application.add_handler(CallbackQueryHandler(archive_callback, pattern=r"^contest:archive:\d+$"))
