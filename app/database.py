@@ -104,6 +104,34 @@ CREATE TABLE IF NOT EXISTS audit_log (
 );
 
 
+CREATE TABLE IF NOT EXISTS judging_runs (
+
+    id BIGSERIAL PRIMARY KEY,
+
+    contest_id BIGINT NOT NULL
+        REFERENCES contests(id) ON DELETE CASCADE,
+
+    started_by BIGINT NOT NULL,
+
+    status VARCHAR(20) NOT NULL DEFAULT 'running'
+        CHECK (status IN ('running', 'completed', 'partial', 'interrupted', 'failed')),
+
+    total INTEGER NOT NULL DEFAULT 0,
+
+    succeeded INTEGER NOT NULL DEFAULT 0,
+
+    failed INTEGER NOT NULL DEFAULT 0,
+
+    note TEXT,
+
+    started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    heartbeat_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    finished_at TIMESTAMPTZ
+);
+
+
 -- Safe migrations for existing databases
 
 ALTER TABLE submissions
@@ -130,6 +158,22 @@ ADD COLUMN IF NOT EXISTS model_version VARCHAR(100);
 ALTER TABLE submissions
 ADD COLUMN IF NOT EXISTS judged_at TIMESTAMPTZ;
 
+ALTER TABLE submissions
+ADD COLUMN IF NOT EXISTS judging_status VARCHAR(20) NOT NULL DEFAULT 'pending';
+
+ALTER TABLE submissions
+ADD COLUMN IF NOT EXISTS judging_attempts INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE submissions
+ADD COLUMN IF NOT EXISTS judging_error TEXT;
+
+ALTER TABLE submissions
+DROP CONSTRAINT IF EXISTS chk_submissions_judging_status;
+
+ALTER TABLE submissions
+ADD CONSTRAINT chk_submissions_judging_status
+CHECK (judging_status IN ('pending', 'processing', 'done', 'failed'));
+
 -- The old table-level UNIQUE counted deleted rows too, so re-sending a
 -- deleted photo failed. Replace it with a partial unique index.
 ALTER TABLE submissions
@@ -155,6 +199,11 @@ CHECK (status IN ('scheduled', 'active', 'judging', 'completed', 'cancelled'));
 CREATE UNIQUE INDEX IF NOT EXISTS uq_registrations_active
 ON registrations(contest_id, user_id)
 WHERE status = 'active';
+
+-- Only one running judging run per contest.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_judging_runs_running
+ON judging_runs(contest_id)
+WHERE status = 'running';
 
 
 CREATE TABLE IF NOT EXISTS awards (
@@ -222,6 +271,9 @@ ON submissions(ai_score DESC);
 
 CREATE INDEX IF NOT EXISTS idx_submissions_hash
 ON submissions(contest_id, perceptual_hash);
+
+CREATE INDEX IF NOT EXISTS idx_submissions_judging
+ON submissions(contest_id, judging_status);
 
 CREATE INDEX IF NOT EXISTS idx_awards_user
 ON awards(user_id);
