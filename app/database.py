@@ -206,6 +206,28 @@ ON judging_runs(contest_id)
 WHERE status = 'running';
 
 
+CREATE TABLE IF NOT EXISTS score_adjustments (
+
+    id BIGSERIAL PRIMARY KEY,
+
+    contest_id BIGINT NOT NULL
+        REFERENCES contests(id) ON DELETE CASCADE,
+
+    submission_id BIGINT NOT NULL
+        REFERENCES submissions(id) ON DELETE CASCADE,
+
+    old_score NUMERIC(5,2),
+
+    new_score NUMERIC(5,2) NOT NULL,
+
+    reason TEXT NOT NULL,
+
+    adjusted_by BIGINT NOT NULL,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+
 CREATE TABLE IF NOT EXISTS awards (
 
     id BIGSERIAL PRIMARY KEY,
@@ -274,6 +296,12 @@ ON submissions(contest_id, perceptual_hash);
 
 CREATE INDEX IF NOT EXISTS idx_submissions_judging
 ON submissions(contest_id, judging_status);
+
+CREATE INDEX IF NOT EXISTS idx_score_adjustments_contest
+ON score_adjustments(contest_id);
+
+CREATE INDEX IF NOT EXISTS idx_score_adjustments_submission
+ON score_adjustments(submission_id);
 
 CREATE INDEX IF NOT EXISTS idx_awards_user
 ON awards(user_id);
