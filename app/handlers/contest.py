@@ -1,22 +1,15 @@
-
-# این importها را به ابتدای app/handlers/contest.py اضافه کن
-
-from datetime import datetime
-
-from telegram.ext import CommandHandler
-
-from app.config import Config
-
 from telegram import Update
 from telegram.ext import (
     ContextTypes,
     CallbackQueryHandler
 )
 
-from app.services.contest_service import ContestService
-from app.services.profile_service import ProfileService
+from app.config import Config
 from app.keyboards.contest import contest_menu
 from app.keyboards.user import main_menu
+from app.services.contest_service import ContestService
+from app.services.profile_service import ProfileService
+from app.utils import format_dt
 
 
 async def show_contest(
@@ -57,9 +50,11 @@ async def show_contest(
         update.effective_user.id
     )
 
+    max_photos = Config.MAX_PHOTOS_PER_USER
+
     remaining = max(
         0,
-        3 - count["total"]
+        max_photos - count["total"]
     )
 
     text = f"""
@@ -76,12 +71,12 @@ async def show_contest(
 📜 قوانین:
 {contest['rules'] or 'قوانین عمومی مسابقات اجرا می‌شود.'}
 
-📷 عکس‌های ارسال‌شده: {count['total']} از ۳
+📷 عکس‌های ارسال‌شده: {count['total']} از {max_photos}
 
 📌 ظرفیت باقی‌مانده: {remaining}
 
 ⏳ پایان مهلت:
-{contest['submissions_close_at'].strftime('%Y/%m/%d - %H:%M')}
+{format_dt(contest['submissions_close_at'])}
 """
 
     await query.message.reply_text(
@@ -145,7 +140,7 @@ async def join_contest(
 
         await query.message.reply_text(
             "🎉 شما با موفقیت وارد مسابقه شدید!\n\n"
-            "اکنون می‌توانید حداکثر سه عکس ارسال کنید.",
+            f"اکنون می‌توانید حداکثر {Config.MAX_PHOTOS_PER_USER} عکس ارسال کنید.",
             reply_markup=contest_menu()
         )
 
@@ -154,6 +149,37 @@ async def join_contest(
         await query.message.reply_text(
             f"⚠️ {error}"
         )
+
+
+async def send_photo_prompt(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
+
+    query = update.callback_query
+
+    await query.answer()
+
+    if update.effective_chat.type != "private":
+        return
+
+    db = context.application.bot_data["db"]
+
+    contest = await ContestService(db).get_active_contest()
+
+    if not contest:
+
+        await query.message.reply_text(
+            "📭 در حال حاضر امکان ارسال عکس وجود ندارد."
+        )
+
+        return
+
+    await query.message.reply_text(
+        "📷 عکس خود را همین‌جا به‌صورت «عکس» (Photo، نه File) ارسال کنید.\n\n"
+        f"🎯 موضوع: {contest['theme']}\n"
+        f"📌 حداکثر تعداد: {Config.MAX_PHOTOS_PER_USER} عکس"
+    )
 
 
 async def contest_home(
@@ -184,6 +210,13 @@ def register_contest_handlers(application):
         CallbackQueryHandler(
             join_contest,
             pattern=r"^contest:join$"
+        )
+    )
+
+    application.add_handler(
+        CallbackQueryHandler(
+            send_photo_prompt,
+            pattern=r"^contest:send$"
         )
     )
 
