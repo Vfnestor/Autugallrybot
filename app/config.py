@@ -15,10 +15,12 @@ def _int_env(name: str, default: int) -> int:
         raise ValueError(f"{name} must be an integer") from exc
 
 
+AI_PROVIDER_NAMES = {"gemini", "openrouter", "openai"}
+
+
 class Config:
     BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
     DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
-    OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
     ADMIN_IDS = {
         int(item.strip())
         for item in os.getenv("ADMIN_IDS", "").split(",")
@@ -45,6 +47,23 @@ class Config:
     CHAT_CLOSE_HOUR = _int_env("CHAT_CLOSE_HOUR", 24)
     LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").strip().upper()
 
+    # --- AI judging -------------------------------------------------------
+    AI_PROVIDER = os.getenv("AI_PROVIDER", "gemini").strip().lower()
+    AI_FALLBACK_PROVIDER = os.getenv("AI_FALLBACK_PROVIDER", "openrouter").strip().lower()
+
+    GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+    GEMINI_MODEL = os.getenv("GEMINI_MODEL", "").strip()
+    OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
+    OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "").strip()
+    OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
+    OPENAI_MODEL = os.getenv("OPENAI_MODEL", "").strip()
+
+    AI_REQUEST_TIMEOUT = _int_env("AI_REQUEST_TIMEOUT", 90)
+    AI_MAX_ATTEMPTS = _int_env("AI_MAX_ATTEMPTS", 3)
+    AI_MAX_CONCURRENCY = _int_env("AI_MAX_CONCURRENCY", 2)
+    AI_REQUESTS_PER_MINUTE = _int_env("AI_REQUESTS_PER_MINUTE", 10)
+    AI_IMAGE_MAX_SIDE = _int_env("AI_IMAGE_MAX_SIDE", 1280)
+
     @classmethod
     def validate(cls):
         if not cls.BOT_TOKEN:
@@ -67,6 +86,26 @@ class Config:
             raise ValueError("MAX_FILE_SIZE_MB must be between 1 and 20")
         if cls.TOP_FINALISTS < 1:
             raise ValueError("TOP_FINALISTS must be positive")
+
+        if cls.AI_PROVIDER not in AI_PROVIDER_NAMES:
+            raise ValueError(
+                f"AI_PROVIDER must be one of: {', '.join(sorted(AI_PROVIDER_NAMES))}"
+            )
+        if cls.AI_FALLBACK_PROVIDER and cls.AI_FALLBACK_PROVIDER not in AI_PROVIDER_NAMES:
+            raise ValueError(
+                "AI_FALLBACK_PROVIDER must be empty or one of: "
+                + ", ".join(sorted(AI_PROVIDER_NAMES))
+            )
+        if cls.AI_REQUEST_TIMEOUT < 10:
+            raise ValueError("AI_REQUEST_TIMEOUT must be at least 10 seconds")
+        if not 1 <= cls.AI_MAX_ATTEMPTS <= 5:
+            raise ValueError("AI_MAX_ATTEMPTS must be between 1 and 5")
+        if not 1 <= cls.AI_MAX_CONCURRENCY <= 10:
+            raise ValueError("AI_MAX_CONCURRENCY must be between 1 and 10")
+        if cls.AI_REQUESTS_PER_MINUTE < 1:
+            raise ValueError("AI_REQUESTS_PER_MINUTE must be positive")
+        if not 256 <= cls.AI_IMAGE_MAX_SIDE <= 4096:
+            raise ValueError("AI_IMAGE_MAX_SIDE must be between 256 and 4096")
 
 
 logging.basicConfig(
