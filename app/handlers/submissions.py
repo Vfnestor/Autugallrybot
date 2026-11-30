@@ -9,6 +9,34 @@ from app.services.profile_service import ProfileService
 from app.utils import format_dt
 
 
+def _clip(text, limit):
+    text = str(text or "")
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _archive_caption(item):
+    """Telegram captions are limited to 1024 characters, so fields are clipped."""
+    lines = [
+        f"🏆 مسابقه: {_clip(item['contest_title'], 100)}",
+        f"🎯 موضوع: {_clip(item['contest_theme'], 200)}",
+    ]
+
+    # Scores and notes are shown only after the results are published.
+    if item["contest_status"] == "completed":
+        ai_score = item["ai_score"] if item["ai_score"] is not None else "ثبت نشده"
+        final_score = item["final_score"] if item["final_score"] is not None else "ثبت نشده"
+        rank = item["final_rank"] if item["final_rank"] is not None else "ثبت نشده"
+        lines.append(f"🤖 امتیاز هوش مصنوعی: {ai_score}")
+        lines.append(f"⭐ امتیاز نهایی: {final_score}")
+        lines.append(f"🥇 رتبه: {rank}")
+        if item["judge_notes"]:
+            lines.append(f"📝 توضیحات داوری: {_clip(item['judge_notes'], 400)}")
+    else:
+        lines.append("⏳ وضعیت: در انتظار داوری و اعلام نتایج")
+
+    return "\n".join(lines)
+
+
 async def receive_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.effective_message
     user = update.effective_user
@@ -24,6 +52,12 @@ async def receive_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     contest = await service.get_active_contest()
     if not contest:
         await message.reply_text("📭 در حال حاضر امکان ارسال عکس وجود ندارد.")
+        return
+
+    if not await service.is_registered(contest["id"], user.id):
+        await message.reply_text(
+            "⚠️ ابتدا از بخش «شرکت در مسابقه» وارد مسابقه شوید."
+        )
         return
 
     count = await service.get_user_photo_count(contest["id"], user.id)
@@ -117,11 +151,9 @@ async def show_archive(update: Update, context: ContextTypes.DEFAULT_TYPE, page=
     total_pages = max(1, (total + 4) // 5)
     await query.message.reply_text(f"📚 آرشیو آثار شما\nصفحه {page + 1} از {total_pages}\nمجموع آثار: {total}")
     for item in rows:
-        score = str(item["final_score"]) if item["final_score"] is not None else "در انتظار داوری"
-        rank = str(item["final_rank"]) if item["final_rank"] is not None else "ثبت نشده"
         await query.message.reply_photo(
             photo=item["file_id"],
-            caption=f"🏆 مسابقه: {item['contest_title']}\n🎯 موضوع: {item['contest_theme']}\n⭐ امتیاز نهایی: {score}\n🥇 رتبه: {rank}",
+            caption=_archive_caption(item),
         )
     await query.message.reply_text(
         "برای مرور صفحات آرشیو:",
