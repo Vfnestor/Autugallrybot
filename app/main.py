@@ -3,6 +3,7 @@ from telegram.ext import Application, CommandHandler, ContextTypes
 
 from app.config import Config, logger
 from app.database import Database
+from app.handlers.admin import register_admin_handlers
 from app.handlers.chat import register_chat_handlers
 from app.handlers.contest import register_contest_handlers
 from app.handlers.profile import register_profile_handlers
@@ -67,6 +68,7 @@ def main():
     # Conversation handlers must precede general callback handlers.
     register_registration_handlers(application)
     register_profile_handlers(application)
+    register_admin_handlers(application)
     register_contest_handlers(application)
     register_submission_handlers(application)
     register_start_handlers(application)
