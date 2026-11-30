@@ -1,4 +1,3 @@
-
 import logging
 
 from telegram import Update
@@ -9,6 +8,8 @@ from telegram.ext import (
 )
 
 from app.keyboards.user import main_menu
+from app.keyboards.profile import profile_menu
+from app.services.profile_service import ProfileService
 
 logger = logging.getLogger(__name__)
 
@@ -44,33 +45,7 @@ async def start_command(
 
     db = context.application.bot_data["db"]
 
-    await db.execute(
-        """
-        INSERT INTO users (
-            telegram_id,
-            username,
-            first_name,
-            last_name
-        )
-        VALUES ($1, $2, $3, $4)
-
-        ON CONFLICT (telegram_id)
-        DO UPDATE SET
-
-            username = EXCLUDED.username,
-
-            first_name = EXCLUDED.first_name,
-
-            last_name = EXCLUDED.last_name,
-
-            updated_at = NOW()
-        """,
-
-        user.id,
-        user.username,
-        user.first_name,
-        user.last_name
-    )
+    await ProfileService(db).create_or_update_user(user)
 
     await update.effective_message.reply_text(
         WELCOME_TEXT,
@@ -94,15 +69,44 @@ async def menu_callback(
 
     action = query.data.split(":", 1)[1]
 
+    if action == "profile":
+
+        db = context.application.bot_data["db"]
+
+        service = ProfileService(db)
+
+        profile = await service.get_profile(
+            update.effective_user.id
+        )
+
+        complete = await service.is_profile_complete(
+            update.effective_user.id
+        )
+
+        if profile:
+
+            text = service.format_profile(profile)
+
+            if complete:
+                text += "\n\n✅ وضعیت ثبت‌نام: تکمیل شده"
+            else:
+                text += "\n\n⚠️ وضعیت ثبت‌نام: ناقص"
+
+        else:
+
+            text = (
+                "👤 هنوز پروفایلی ندارید.\n\n"
+                "برای شرکت در مسابقات ابتدا ثبت‌نام کنید."
+            )
+
+        await query.message.reply_text(
+            text,
+            reply_markup=profile_menu(complete)
+        )
+
+        return
+
     messages = {
-
-        "profile":
-            "👤 بخش پروفایل کاربران\n\n"
-            "این قسمت در فاز دوم فعال خواهد شد.",
-
-        "contest":
-            "📸 بخش مسابقه هفتگی\n\n"
-            "سیستم ثبت‌نام و ارسال آثار در فاز سوم فعال می‌شود.",
 
         "leaderboard":
             "🏆 جدول رتبه‌بندی سالانه در فاز پنجم فعال می‌شود.",
@@ -113,16 +117,15 @@ async def menu_callback(
         "archive":
             "📚 آرشیو مسابقات در فاز پنجم فعال می‌شود.",
 
-        "my_photos":
-            "📷 آرشیو شخصی آثار در فاز سوم و پنجم تکمیل می‌شود.",
-
         "rules":
             "📜 قوانین مسابقه:\n\n"
             "۱. هر شرکت‌کننده حداکثر سه عکس ارسال می‌کند.\n"
             "۲. ارسال آثار از شنبه تا سه‌شنبه است.\n"
             "۳. چهارشنبه روز داوری است.\n"
             "۴. پنجشنبه نتایج اعلام می‌شود.\n"
-            "۵. جمعه گفت‌وگوی آزاد برقرار است.",
+            "۵. گفت‌وگوی آزاد جمعه در تمام روز برقرار است.\n"
+            "۶. سایر روزها گفت‌وگو از ساعت ۱۷ تا ۲۴ مجاز است.\n"
+            "۷. بی‌احترامی و تخریب دیگران ممنوع است.",
 
         "help":
             "ℹ️ برای شرکت در مسابقات ابتدا پروفایل خود را تکمیل کنید.\n"
@@ -130,18 +133,21 @@ async def menu_callback(
 
     }
 
-    message = messages.get(
-        action,
-        "این بخش هنوز فعال نشده است."
+    await query.message.reply_text(
+        messages.get(
+            action,
+            "این بخش هنوز فعال نشده است."
+        )
     )
-
-    await query.message.reply_text(message)
 
 
 def register_start_handlers(application):
 
     application.add_handler(
-        CommandHandler("start", start_command)
+        CommandHandler(
+            "start",
+            start_command
+        )
     )
 
     application.add_handler(
