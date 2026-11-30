@@ -1,4 +1,3 @@
-
 import logging
 import os
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -57,8 +56,9 @@ class Config:
             raise ValueError("CHAT_OPEN_HOUR must be between 0 and 23")
         if not 1 <= cls.CHAT_CLOSE_HOUR <= 24:
             raise ValueError("CHAT_CLOSE_HOUR must be between 1 and 24")
-        if cls.CHAT_OPEN_HOUR >= cls.CHAT_CLOSE_HOUR:
-            raise ValueError("CHAT_OPEN_HOUR must be before CHAT_CLOSE_HOUR")
+        # OPEN > CLOSE is allowed (overnight chat, e.g. 20 -> 2).
+        if cls.CHAT_OPEN_HOUR == cls.CHAT_CLOSE_HOUR:
+            raise ValueError("CHAT_OPEN_HOUR and CHAT_CLOSE_HOUR must differ")
         if cls.MAX_PHOTOS_PER_USER < 1:
             raise ValueError("MAX_PHOTOS_PER_USER must be positive")
         if cls.TOP_FINALISTS < 1:
