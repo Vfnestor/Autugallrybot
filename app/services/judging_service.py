@@ -124,6 +124,7 @@ class JudgingService:
     async def start_run(self, contest_id, actor_id):
         """Validate and register a run. Raises ProviderConfigError/ValueError."""
         self.providers = build_providers()
+        self._actor_id = actor_id
 
         try:
             async with self.db.pool.acquire() as connection:
