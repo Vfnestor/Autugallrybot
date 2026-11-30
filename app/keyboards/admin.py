@@ -59,8 +59,22 @@ def contests_list_keyboard(contests):
     return InlineKeyboardMarkup(rows)
 
 
-def contest_detail_keyboard(contest_id, allowed_statuses, can_edit=False):
+def contest_detail_keyboard(contest_id, allowed_statuses, can_edit=False, status=None):
     rows = []
+    if status == "judging":
+        rows.append([
+            InlineKeyboardButton(
+                "⚖️ اجرای داوری / ادامه",
+                callback_data=f"admin:jrun:{contest_id}",
+            )
+        ])
+    if status in ("judging", "completed"):
+        rows.append([
+            InlineKeyboardButton(
+                "📊 وضعیت داوری",
+                callback_data=f"admin:jstat:{contest_id}",
+            )
+        ])
     if can_edit:
         rows.append([
             InlineKeyboardButton(
@@ -68,11 +82,11 @@ def contest_detail_keyboard(contest_id, allowed_statuses, can_edit=False):
                 callback_data=f"admin:edit:{contest_id}",
             )
         ])
-    for status in allowed_statuses:
+    for allowed in allowed_statuses:
         rows.append([
             InlineKeyboardButton(
-                f"انتقال به: {STATUS_LABELS.get(status, status)}",
-                callback_data=f"admin:set:{contest_id}:{status}",
+                f"انتقال به: {STATUS_LABELS.get(allowed, allowed)}",
+                callback_data=f"admin:set:{contest_id}:{allowed}",
             )
         ])
     rows.append([InlineKeyboardButton("📋 فهرست مسابقات", callback_data="admin:list")])
