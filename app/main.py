@@ -1,8 +1,5 @@
-
-from datetime import datetime
-
 from telegram import Update
-from telegram.ext import Application, ContextTypes
+from telegram.ext import Application, CommandHandler, ContextTypes
 
 from app.config import Config, logger
 from app.database import Database
@@ -32,6 +29,24 @@ async def post_shutdown(application: Application):
     logger.info("Database connection closed.")
 
 
+async def health_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    message = update.effective_message
+    if not user or not message or user.id not in Config.ADMIN_IDS:
+        return
+    db = context.application.bot_data.get("db")
+    try:
+        await db.fetchval("SELECT 1")
+        pool = db.pool
+        await message.reply_text(
+            "✅ دیتابیس سالم است.\n"
+            f"اتصال‌های pool: {pool.get_size()} (آزاد: {pool.get_idle_size()})"
+        )
+    except Exception:
+        logger.exception("Health check failed")
+        await message.reply_text("❌ اتصال به دیتابیس مشکل دارد.")
+
+
 async def error_handler(
     update: object,
     context: ContextTypes.DEFAULT_TYPE,
@@ -56,6 +71,7 @@ def main():
     register_submission_handlers(application)
     register_start_handlers(application)
     register_chat_handlers(application)
+    application.add_handler(CommandHandler("health", health_command))
     application.add_error_handler(error_handler)
 
     logger.info("Bot is ready.")
