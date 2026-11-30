@@ -86,6 +86,24 @@ CREATE TABLE IF NOT EXISTS registrations (
 );
 
 
+CREATE TABLE IF NOT EXISTS audit_log (
+
+    id BIGSERIAL PRIMARY KEY,
+
+    actor_id BIGINT NOT NULL,
+
+    action VARCHAR(100) NOT NULL,
+
+    entity_type VARCHAR(50),
+
+    entity_id BIGINT,
+
+    details JSONB NOT NULL DEFAULT '{}'::jsonb,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+
 -- Safe migrations for existing databases
 
 ALTER TABLE submissions
@@ -210,6 +228,12 @@ ON awards(user_id);
 
 CREATE INDEX IF NOT EXISTS idx_contests_status
 ON contests(status);
+
+CREATE INDEX IF NOT EXISTS idx_audit_log_entity
+ON audit_log(entity_type, entity_id);
+
+CREATE INDEX IF NOT EXISTS idx_audit_log_created
+ON audit_log(created_at DESC);
 
 """
 
