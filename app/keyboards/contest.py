@@ -1,16 +1,25 @@
-
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 
-def contest_menu():
+def contest_menu(is_registered=False):
 
-    keyboard = [
-        [
+    if is_registered:
+        first_row = [
+            InlineKeyboardButton(
+                "🚪 لغو ثبت‌نام",
+                callback_data="contest:leave"
+            )
+        ]
+    else:
+        first_row = [
             InlineKeyboardButton(
                 "🏁 ورود به مسابقه",
                 callback_data="contest:join"
             )
-        ],
+        ]
+
+    keyboard = [
+        first_row,
         [
             InlineKeyboardButton(
                 "📷 ارسال عکس",
