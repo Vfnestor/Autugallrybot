@@ -1,4 +1,3 @@
-
 import hashlib
 import io
 import logging
@@ -7,13 +6,18 @@ import imagehash
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from app.config import Config
+
 
 logger = logging.getLogger(__name__)
 
 
 class ImageService:
 
-    MAX_FILE_SIZE = 10 * 1024 * 1024
+    @staticmethod
+    def max_file_size():
+
+        return Config.MAX_FILE_SIZE_MB * 1024 * 1024
 
     @staticmethod
     def validate_size(file_size):
@@ -21,9 +25,9 @@ class ImageService:
         if not file_size:
             raise ValueError("اندازه فایل مشخص نیست.")
 
-        if file_size > ImageService.MAX_FILE_SIZE:
+        if file_size > ImageService.max_file_size():
             raise ValueError(
-                "حجم عکس نباید بیشتر از ۱۰ مگابایت باشد."
+                f"حجم عکس نباید بیشتر از {Config.MAX_FILE_SIZE_MB} مگابایت باشد."
             )
 
     @staticmethod
