@@ -86,6 +86,21 @@ class ContestService:
             user_id,
         )
 
+    async def is_registered(self, contest_id, user_id):
+        return bool(
+            await self.db.fetchval(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM registrations
+                    WHERE contest_id = $1 AND user_id = $2
+                      AND status = 'active'
+                )
+                """,
+                contest_id,
+                user_id,
+            )
+        )
+
     async def join_contest(self, contest_id, user_id):
         contest = await self.get_active_contest()
         if not contest or contest["id"] != contest_id:
@@ -119,25 +134,55 @@ class ContestService:
         return True
 
     async def leave_contest(self, contest_id, user_id):
-        """Cancel a registration before the contest starts."""
-        row = await self.db.fetchrow(
-            """
-            UPDATE registrations AS r
-            SET status = 'cancelled'
-            FROM contests AS c
-            WHERE r.contest_id = $1
-              AND r.user_id = $2
-              AND r.status = 'active'
-              AND c.id = r.contest_id
-              AND c.starts_at > NOW()
-            RETURNING r.id
-            """,
-            contest_id,
-            user_id,
-        )
-        if not row:
-            raise ValueError("لغو ثبت‌نام ممکن نیست؛ مسابقه شروع شده یا ثبت‌نامی وجود ندارد.")
-        return True
+        """Cancel a registration until submissions close, if no active photos."""
+        async with self.db.pool.acquire() as connection:
+            async with connection.transaction():
+                # Same lock order as add_submission (user, then contest).
+                await connection.fetchval(
+                    "SELECT telegram_id FROM users WHERE telegram_id = $1 FOR UPDATE",
+                    user_id,
+                )
+                contest = await connection.fetchrow(
+                    """
+                    SELECT id FROM contests
+                    WHERE id = $1
+                      AND status IN ('scheduled', 'active')
+                      AND submissions_close_at > NOW()
+                    FOR UPDATE
+                    """,
+                    contest_id,
+                )
+                if not contest:
+                    raise ValueError("لغو ثبت‌نام در این مرحله ممکن نیست.")
+
+                photos = await connection.fetchval(
+                    """
+                    SELECT COUNT(*) FROM submissions
+                    WHERE contest_id = $1 AND user_id = $2
+                      AND status != 'deleted'
+                    """,
+                    contest_id,
+                    user_id,
+                )
+                if photos:
+                    raise ValueError(
+                        "ابتدا آثار ارسال‌شده خود را حذف کنید، سپس ثبت‌نام را لغو کنید."
+                    )
+
+                row = await connection.fetchrow(
+                    """
+                    UPDATE registrations
+                    SET status = 'cancelled'
+                    WHERE contest_id = $1 AND user_id = $2
+                      AND status = 'active'
+                    RETURNING id
+                    """,
+                    contest_id,
+                    user_id,
+                )
+                if not row:
+                    raise ValueError("شما در این مسابقه ثبت‌نام نکرده‌اید.")
+                return True
 
     async def update_contest_status(self, contest_id, new_status, actor_id=None):
         async with self.db.pool.acquire() as connection:
@@ -221,6 +266,22 @@ class ContestService:
                     )
                     if not contest:
                         raise ValueError("مهلت ارسال عکس به پایان رسیده است.")
+
+                    registered = await connection.fetchval(
+                        """
+                        SELECT EXISTS (
+                            SELECT 1 FROM registrations
+                            WHERE contest_id = $1 AND user_id = $2
+                              AND status = 'active'
+                        )
+                        """,
+                        contest_id,
+                        user_id,
+                    )
+                    if not registered:
+                        raise ValueError(
+                            "ابتدا از بخش «شرکت در مسابقه» وارد مسابقه شوید."
+                        )
 
                     count = await connection.fetchval(
                         """
@@ -307,7 +368,8 @@ class ContestService:
         page_size = min(max(1, page_size), 50)
         rows = await self.db.fetch(
             """
-            SELECT s.id, s.file_id, s.created_at, s.final_score, s.final_rank,
+            SELECT s.id, s.file_id, s.created_at, s.ai_score, s.final_score,
+                   s.final_rank, s.judge_notes,
                    c.title AS contest_title, c.theme AS contest_theme,
                    c.status AS contest_status
             FROM submissions s
