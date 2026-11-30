@@ -8,6 +8,7 @@ from PIL import Image, ImageOps
 
 from app.config import Config
 from app.services.audit_service import AuditService
+from app.services.finalist_service import FinalistService
 from app.services.judging.base import (
     AllProvidersUnavailableError,
     JudgeError,
@@ -64,6 +65,7 @@ class JudgingService:
         self.audit = AuditService(db)
         self.providers = []
         self.limiter = RateLimiter(Config.AI_REQUESTS_PER_MINUTE)
+        self._actor_id = None
         self._disabled = set()
         self._stop_reason = None
         self._succeeded = 0
@@ -227,7 +229,7 @@ class JudgingService:
         try:
             await self._close_run(run_id, status)
             await self.audit.log(
-                self._started_by or 0,
+                self._actor_id or 0,
                 "judging.finish",
                 "contest",
                 contest_id,
@@ -242,11 +244,25 @@ class JudgingService:
         except Exception:
             logger.exception("Could not close judging run %s", run_id)
 
-        await self._notify(notify_chat_id, contest_id, status)
+        selection = None
+        if status == "completed":
+            selection = await self._auto_select(contest_id)
 
-    @property
-    def _started_by(self):
-        return getattr(self, "_actor_id", None)
+        await self._notify(notify_chat_id, contest_id, status, selection)
+
+    async def _auto_select(self, contest_id):
+        finalists = FinalistService(self.db)
+        try:
+            info = await finalists.select_finalists(
+                contest_id, self._actor_id or 0
+            )
+            rows = await finalists.list_finalists(contest_id)
+            return {"selected": info["selected"], "top": rows[:5]}
+        except ValueError as error:
+            return {"error": str(error)}
+        except Exception:
+            logger.exception("Automatic finalist selection failed")
+            return {"error": "خطای داخلی"}
 
     async def _execute(self, run_id, contest_id):
         contest = await self.db.fetchrow(
@@ -286,7 +302,7 @@ class JudgingService:
             self._stop_reason,
         )
 
-    async def _notify(self, chat_id, contest_id, status):
+    async def _notify(self, chat_id, contest_id, status, selection=None):
         if not chat_id:
             return
         try:
@@ -307,8 +323,23 @@ class JudgingService:
             ]
             if self._stop_reason:
                 lines += ["", f"توقف: {self._stop_reason}"]
-            if status != "completed":
+
+            if selection:
+                lines.append("")
+                if "selected" in selection:
+                    lines.append(f"🎯 {selection['selected']} اثر برتر انتخاب شد. ۵ اثر اول:")
+                    for position, row in enumerate(selection["top"], 1):
+                        lines.append(
+                            f"{position}. {row['artistic_name']} — {row['final_score']} (کد {row['id']})"
+                        )
+                    lines += ["", "برای بررسی و اصلاح: مسابقه ← 🏅 آثار برتر."]
+                else:
+                    lines.append(
+                        f"ℹ️ انتخاب خودکار آثار برتر انجام نشد: {selection['error']}"
+                    )
+            elif status != "completed":
                 lines += ["", "برای ادامه از پنل مدیریت «اجرای داوری / ادامه» را بزنید."]
+
             await self.bot.send_message(chat_id=chat_id, text="\n".join(lines))
         except Exception:
             logger.exception("Could not send judging notification")
@@ -342,7 +373,9 @@ class JudgingService:
                 logger.warning("Judging stopped: %s", self._stop_reason)
             except Exception as error:
                 message = f"{type(error).__name__}: {error}"[:500]
-                logger.warning("Judging failed for submission %s: %s", submission_id, message)
+                logger.warning(
+                    "Judging failed for submission %s: %s", submission_id, message
+                )
                 await self._save_failure(submission_id, message)
                 self._failed += 1
                 self._consecutive_failures += 1
