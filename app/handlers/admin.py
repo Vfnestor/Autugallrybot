@@ -1,5 +1,4 @@
 import functools
-from datetime import datetime
 
 from telegram import Update
 from telegram.ext import (
@@ -13,6 +12,7 @@ from telegram.ext import (
 
 from app.config import Config, logger
 from app.keyboards.admin import (
+    FIELD_LABELS,
     STATUS_LABELS,
     abort_keyboard,
     admin_menu,
@@ -20,10 +20,16 @@ from app.keyboards.admin import (
     confirm_status_keyboard,
     contest_detail_keyboard,
     contests_list_keyboard,
+    edit_fields_keyboard,
 )
 from app.services.audit_service import AuditService
+from app.services.contest_admin_service import (
+    NULLABLE_FIELDS,
+    TIME_FIELDS,
+    ContestAdminService,
+)
 from app.services.contest_service import ContestService
-from app.utils import format_dt
+from app.utils import format_dt_both, parse_datetime
 
 
 (
@@ -36,26 +42,35 @@ from app.utils import format_dt
     JUDGING_AT,
     RESULTS_AT,
     CONFIRM,
-) = range(9)
+    EDIT_VALUE,
+) = range(10)
 
 
-# Persian and Arabic-Indic digits -> ASCII digits.
-_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+TEXT_LIMITS = {
+    "title": (3, 255),
+    "theme": (3, 500),
+    "description": (1, 2000),
+    "rules": (1, 3000),
+}
 
 DATE_HINT = (
-    "فرمت: سال-ماه-روز ساعت:دقیقه (میلادی)\n"
-    "مثال: 2026-12-05 18:00\n"
+    "فرمت: سال/ماه/روز ساعت:دقیقه\n"
+    "شمسی: 1405/09/20 18:00\n"
+    "میلادی: 2026-12-11 18:00\n"
     f"ساعت بر اساس منطقه زمانی {Config.TIMEZONE_NAME} است."
 )
 
 
-def parse_datetime(text):
-    cleaned = text.strip().translate(_DIGITS)
+def parse_input_datetime(text):
     try:
-        naive = datetime.strptime(cleaned, "%Y-%m-%d %H:%M")
-    except ValueError:
-        raise ValueError("فرمت تاریخ درست نیست.\n\n" + DATE_HINT)
-    return naive.replace(tzinfo=Config.TIMEZONE)
+        return parse_datetime(text)
+    except ValueError as error:
+        raise ValueError(f"{error}\n\n{DATE_HINT}")
+
+
+def _clip(text, limit):
+    text = str(text or "")
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def _input_text(update):
@@ -150,21 +165,23 @@ async def _show_contest(update, context, contest_id):
 
     stats = await service.get_contest_stats(contest_id)
     allowed = sorted(service.allowed_transitions(contest["status"]))
+    can_edit = bool(ContestAdminService.editable_fields(contest["status"]))
 
     text = (
         f"🏆 {contest['title']}\n"
         f"🆔 شناسه: {contest['id']}\n"
         f"📌 وضعیت: {STATUS_LABELS.get(contest['status'], contest['status'])}\n\n"
         f"🎯 موضوع: {contest['theme']}\n\n"
-        f"🕒 شروع: {format_dt(contest['starts_at'])}\n"
-        f"⏳ پایان مهلت ارسال: {format_dt(contest['submissions_close_at'])}\n"
-        f"⚖️ داوری: {format_dt(contest['judging_at']) if contest['judging_at'] else 'تعیین نشده'}\n"
-        f"📣 اعلام نتایج: {format_dt(contest['results_at']) if contest['results_at'] else 'تعیین نشده'}\n\n"
+        f"🕒 شروع: {format_dt_both(contest['starts_at'])}\n"
+        f"⏳ پایان مهلت ارسال: {format_dt_both(contest['submissions_close_at'])}\n"
+        f"⚖️ داوری: {format_dt_both(contest['judging_at']) if contest['judging_at'] else 'تعیین نشده'}\n"
+        f"📣 اعلام نتایج: {format_dt_both(contest['results_at']) if contest['results_at'] else 'تعیین نشده'}\n\n"
         f"👥 ثبت‌نام‌شده‌ها: {stats['registrations']}\n"
         f"📷 آثار ثبت‌شده: {stats['submissions']}"
     )
     await update.effective_message.reply_text(
-        text, reply_markup=contest_detail_keyboard(contest_id, allowed)
+        text,
+        reply_markup=contest_detail_keyboard(contest_id, allowed, can_edit),
     )
 
 
@@ -217,6 +234,134 @@ async def confirm_status_change(update: Update, context: ContextTypes.DEFAULT_TY
         return
     await update.effective_message.reply_text("✅ وضعیت مسابقه تغییر کرد.")
     await _show_contest(update, context, contest_id)
+
+
+# ---------------------------------------------------------------------------
+# Contest editing
+# ---------------------------------------------------------------------------
+
+@admin_only
+async def edit_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    contest_id = int(query.data.split(":")[2])
+    contest = await ContestService(
+        context.application.bot_data["db"]
+    ).get_contest_by_id(contest_id)
+    if not contest:
+        await update.effective_message.reply_text(
+            "⚠️ مسابقه پیدا نشد.", reply_markup=admin_menu()
+        )
+        return
+    fields = ContestAdminService.editable_fields(contest["status"])
+    if not fields:
+        await update.effective_message.reply_text(
+            "⚠️ این مسابقه دیگر قابل ویرایش نیست."
+        )
+        return
+    await update.effective_message.reply_text(
+        "✏️ کدام بخش ویرایش شود؟",
+        reply_markup=edit_fields_keyboard(contest_id, fields),
+    )
+
+
+def _current_value_text(contest, field):
+    value = contest[field]
+    if field in TIME_FIELDS:
+        return format_dt_both(value) if value else "تعیین نشده"
+    return _clip(value, 300) if value else "ندارد"
+
+
+@admin_only
+async def start_edit_field(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    parts = query.data.split(":")
+    contest_id = int(parts[2])
+    field = parts[3]
+
+    contest = await ContestService(
+        context.application.bot_data["db"]
+    ).get_contest_by_id(contest_id)
+    if not contest:
+        await update.effective_message.reply_text(
+            "⚠️ مسابقه پیدا نشد.", reply_markup=admin_menu()
+        )
+        return ConversationHandler.END
+
+    if field not in ContestAdminService.editable_fields(contest["status"]):
+        await update.effective_message.reply_text(
+            "⚠️ در وضعیت فعلی مسابقه، این بخش قابل ویرایش نیست."
+        )
+        return ConversationHandler.END
+
+    context.user_data["edit_field"] = {"contest_id": contest_id, "field": field}
+
+    text = (
+        f"✏️ ویرایش «{FIELD_LABELS[field]}»\n\n"
+        f"مقدار فعلی:\n{_current_value_text(contest, field)}\n\n"
+        "مقدار جدید را وارد کنید:"
+    )
+    if field in TIME_FIELDS:
+        text += "\n\n" + DATE_HINT
+    if field in NULLABLE_FIELDS:
+        text += "\n\nبرای پاک کردن مقدار، علامت - بفرستید."
+
+    await update.effective_message.reply_text(text, reply_markup=abort_keyboard())
+    return EDIT_VALUE
+
+
+@admin_only
+async def receive_edit_value(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    state = context.user_data.get("edit_field")
+    if not state:
+        await update.message.reply_text(
+            "⚠️ اطلاعات ویرایش منقضی شده است. دوباره شروع کنید.",
+            reply_markup=admin_menu(),
+        )
+        return ConversationHandler.END
+
+    contest_id = state["contest_id"]
+    field = state["field"]
+    text = _input_text(update)
+
+    if field in NULLABLE_FIELDS and text == "-":
+        value = None
+    elif field in TIME_FIELDS:
+        try:
+            value = parse_input_datetime(text)
+        except ValueError as error:
+            await update.message.reply_text(f"❌ {error}")
+            return EDIT_VALUE
+    else:
+        low, high = TEXT_LIMITS[field]
+        if not low <= len(text) <= high:
+            await update.message.reply_text(
+                f"❌ طول متن باید بین {low} تا {high} کاراکتر باشد."
+            )
+            return EDIT_VALUE
+        value = text
+
+    service = ContestAdminService(context.application.bot_data["db"])
+    try:
+        await service.update_field(
+            contest_id, field, value, actor_id=update.effective_user.id
+        )
+    except ValueError as error:
+        await update.message.reply_text(f"⚠️ {error}")
+        return EDIT_VALUE
+    except Exception:
+        logger.exception("Contest edit failed")
+        context.user_data.pop("edit_field", None)
+        await update.message.reply_text(
+            "❌ ذخیره تغییر با مشکل مواجه شد.", reply_markup=admin_menu()
+        )
+        return ConversationHandler.END
+
+    context.user_data.pop("edit_field", None)
+    await update.message.reply_text("✅ تغییر ذخیره شد.")
+    await _show_contest(update, context, contest_id)
+    return ConversationHandler.END
 
 
 # ---------------------------------------------------------------------------
@@ -296,7 +441,7 @@ async def receive_rules(update: Update, context: ContextTypes.DEFAULT_TYPE):
 @admin_only
 async def receive_starts_at(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
-        value = parse_datetime(_input_text(update))
+        value = parse_input_datetime(_input_text(update))
     except ValueError as error:
         await update.message.reply_text(f"❌ {error}")
         return STARTS_AT
@@ -312,7 +457,7 @@ async def receive_starts_at(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def receive_close_at(update: Update, context: ContextTypes.DEFAULT_TYPE):
     data = context.user_data["new_contest"]
     try:
-        value = parse_datetime(_input_text(update))
+        value = parse_input_datetime(_input_text(update))
     except ValueError as error:
         await update.message.reply_text(f"❌ {error}")
         return CLOSE_AT
@@ -335,7 +480,7 @@ async def receive_judging_at(update: Update, context: ContextTypes.DEFAULT_TYPE)
         value = None
     else:
         try:
-            value = parse_datetime(text)
+            value = parse_input_datetime(text)
         except ValueError as error:
             await update.message.reply_text(f"❌ {error}")
             return JUDGING_AT
@@ -354,7 +499,7 @@ async def receive_judging_at(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 def _summary(data):
     def fmt(value):
-        return format_dt(value) if value else "تعیین نشده"
+        return format_dt_both(value) if value else "تعیین نشده"
 
     return (
         "📋 خلاصه مسابقه:\n\n"
@@ -379,7 +524,7 @@ async def receive_results_at(update: Update, context: ContextTypes.DEFAULT_TYPE)
         value = None
     else:
         try:
-            value = parse_datetime(text)
+            value = parse_input_datetime(text)
         except ValueError as error:
             await update.message.reply_text(f"❌ {error}")
             return RESULTS_AT
@@ -441,12 +586,13 @@ async def confirm_create(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 @admin_only
-async def abort_create(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def abort_flow(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.callback_query:
         await update.callback_query.answer()
     context.user_data.pop("new_contest", None)
+    context.user_data.pop("edit_field", None)
     await update.effective_message.reply_text(
-        "❌ ساخت مسابقه لغو شد.", reply_markup=admin_menu()
+        "❌ عملیات لغو شد.", reply_markup=admin_menu()
     )
     return ConversationHandler.END
 
@@ -456,7 +602,8 @@ def register_admin_handlers(application):
 
     conversation = ConversationHandler(
         entry_points=[
-            CallbackQueryHandler(start_create, pattern=r"^admin:new$")
+            CallbackQueryHandler(start_create, pattern=r"^admin:new$"),
+            CallbackQueryHandler(start_edit_field, pattern=r"^admin:ef:\d+:[a-z_]+$"),
         ],
         states={
             TITLE: [MessageHandler(text_filter, receive_title)],
@@ -470,10 +617,11 @@ def register_admin_handlers(application):
             CONFIRM: [
                 CallbackQueryHandler(confirm_create, pattern=r"^admin:create$")
             ],
+            EDIT_VALUE: [MessageHandler(text_filter, receive_edit_value)],
         },
         fallbacks=[
-            CommandHandler("cancel", abort_create),
-            CallbackQueryHandler(abort_create, pattern=r"^admin:abort$"),
+            CommandHandler("cancel", abort_flow),
+            CallbackQueryHandler(abort_flow, pattern=r"^admin:abort$"),
         ],
         allow_reentry=True,
         per_chat=True,
@@ -485,6 +633,7 @@ def register_admin_handlers(application):
     application.add_handler(CallbackQueryHandler(show_menu, pattern=r"^admin:menu$"))
     application.add_handler(CallbackQueryHandler(list_contests, pattern=r"^admin:list$"))
     application.add_handler(CallbackQueryHandler(view_contest, pattern=r"^admin:view:\d+$"))
+    application.add_handler(CallbackQueryHandler(edit_menu, pattern=r"^admin:edit:\d+$"))
     application.add_handler(
         CallbackQueryHandler(ask_status_change, pattern=r"^admin:set:\d+:[a-z]+$")
     )
