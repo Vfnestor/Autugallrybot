@@ -10,6 +10,18 @@ STATUS_LABELS = {
 }
 
 
+FIELD_LABELS = {
+    "title": "عنوان",
+    "theme": "موضوع",
+    "description": "توضیحات",
+    "rules": "قوانین",
+    "starts_at": "زمان شروع",
+    "submissions_close_at": "پایان مهلت ارسال",
+    "judging_at": "زمان داوری",
+    "results_at": "زمان اعلام نتایج",
+}
+
+
 def admin_menu():
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("➕ ساخت مسابقه جدید", callback_data="admin:new")],
@@ -47,8 +59,15 @@ def contests_list_keyboard(contests):
     return InlineKeyboardMarkup(rows)
 
 
-def contest_detail_keyboard(contest_id, allowed_statuses):
+def contest_detail_keyboard(contest_id, allowed_statuses, can_edit=False):
     rows = []
+    if can_edit:
+        rows.append([
+            InlineKeyboardButton(
+                "✏️ ویرایش مسابقه",
+                callback_data=f"admin:edit:{contest_id}",
+            )
+        ])
     for status in allowed_statuses:
         rows.append([
             InlineKeyboardButton(
@@ -58,6 +77,21 @@ def contest_detail_keyboard(contest_id, allowed_statuses):
         ])
     rows.append([InlineKeyboardButton("📋 فهرست مسابقات", callback_data="admin:list")])
     rows.append([InlineKeyboardButton("🔙 منوی مدیریت", callback_data="admin:menu")])
+    return InlineKeyboardMarkup(rows)
+
+
+def edit_fields_keyboard(contest_id, fields):
+    rows = []
+    for field in fields:
+        rows.append([
+            InlineKeyboardButton(
+                FIELD_LABELS.get(field, field),
+                callback_data=f"admin:ef:{contest_id}:{field}",
+            )
+        ])
+    rows.append([
+        InlineKeyboardButton("🔙 بازگشت", callback_data=f"admin:view:{contest_id}")
+    ])
     return InlineKeyboardMarkup(rows)
 
 
