@@ -26,6 +26,8 @@ def admin_menu():
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("➕ ساخت مسابقه جدید", callback_data="admin:new")],
         [InlineKeyboardButton("📋 فهرست مسابقات", callback_data="admin:list")],
+        [InlineKeyboardButton("👥 مدیریت کاربران", callback_data="admin:users")],
+        [InlineKeyboardButton("🚨 گزارش‌های تخلف", callback_data="admin:reps:open:0")],
     ])
 
 
