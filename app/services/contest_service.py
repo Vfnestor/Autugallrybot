@@ -5,6 +5,7 @@ import asyncpg
 from app.config import Config
 from app.services.audit_service import AuditService
 from app.services.image_service import ImageService
+from app.services.violation_service import ViolationService
 
 
 ALLOWED_STATUS_TRANSITIONS = {
@@ -14,6 +15,17 @@ ALLOWED_STATUS_TRANSITIONS = {
     "completed": set(),
     "cancelled": set(),
 }
+
+
+class _SubmissionRejected(Exception):
+    """Internal: a rejected upload that must also be recorded for review."""
+
+    def __init__(self, kind, message, related_submission_id, details):
+        super().__init__(message)
+        self.kind = kind
+        self.message = message
+        self.related_submission_id = related_submission_id
+        self.details = details
 
 
 class ContestService:
@@ -299,7 +311,7 @@ class ContestService:
 
                     duplicate_file = await connection.fetchrow(
                         """
-                        SELECT id FROM submissions
+                        SELECT id, user_id FROM submissions
                         WHERE contest_id = $1 AND file_unique_id = $2
                           AND status != 'deleted'
                         LIMIT 1
@@ -308,11 +320,20 @@ class ContestService:
                         file_unique_id,
                     )
                     if duplicate_file:
-                        raise ValueError("این عکس قبلاً در مسابقه ارسال شده است.")
+                        message = "این عکس قبلاً در مسابقه ارسال شده است."
+                        if duplicate_file["user_id"] != user_id:
+                            raise _SubmissionRejected(
+                                "duplicate_image",
+                                message,
+                                duplicate_file["id"],
+                                f"عکس ارسالی با اثر {duplicate_file['id']} "
+                                f"(کاربر {duplicate_file['user_id']}) یکسان است.",
+                            )
+                        raise ValueError(message)
 
                     existing_hashes = await connection.fetch(
                         """
-                        SELECT perceptual_hash FROM submissions
+                        SELECT id, user_id, perceptual_hash FROM submissions
                         WHERE contest_id = $1 AND status != 'deleted'
                           AND perceptual_hash IS NOT NULL
                         """,
@@ -322,9 +343,16 @@ class ContestService:
                         if ImageService.is_similar(
                             image_data["perceptual_hash"], existing["perceptual_hash"]
                         ):
-                            raise ValueError(
-                                "تصویری بسیار مشابه قبلاً در مسابقه ثبت شده است."
-                            )
+                            message = "تصویری بسیار مشابه قبلاً در مسابقه ثبت شده است."
+                            if existing["user_id"] != user_id:
+                                raise _SubmissionRejected(
+                                    "similar_image",
+                                    message,
+                                    existing["id"],
+                                    f"عکس ارسالی با اثر {existing['id']} "
+                                    f"(کاربر {existing['user_id']}) بسیار مشابه است.",
+                                )
+                            raise ValueError(message)
 
                     return await connection.fetchrow(
                         """
@@ -347,6 +375,25 @@ class ContestService:
                     )
         except asyncpg.UniqueViolationError:
             raise ValueError("این عکس قبلاً در مسابقه ارسال شده است.")
+        except _SubmissionRejected as rejected:
+            # The transaction was rolled back; record the report separately.
+            try:
+                await ViolationService(self.db).record_auto(
+                    user_id,
+                    contest_id,
+                    rejected.kind,
+                    file_id=file_id,
+                    related_submission_id=rejected.related_submission_id,
+                    details=rejected.details,
+                )
+            except Exception:
+                # Never let report logging hide the user-facing rejection.
+                import logging
+
+                logging.getLogger(__name__).exception(
+                    "Could not record automatic violation report"
+                )
+            raise ValueError(rejected.message)
 
     async def get_user_submissions(self, contest_id, user_id):
         return await self.db.fetch(
