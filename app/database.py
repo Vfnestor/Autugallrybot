@@ -132,6 +132,45 @@ CREATE TABLE IF NOT EXISTS judging_runs (
 );
 
 
+CREATE TABLE IF NOT EXISTS violation_reports (
+
+    id BIGSERIAL PRIMARY KEY,
+
+    source VARCHAR(20) NOT NULL
+        CHECK (source IN ('auto', 'admin', 'user')),
+
+    kind VARCHAR(30) NOT NULL,
+
+    user_id BIGINT NOT NULL
+        REFERENCES users(telegram_id) ON DELETE CASCADE,
+
+    contest_id BIGINT
+        REFERENCES contests(id) ON DELETE SET NULL,
+
+    file_id TEXT,
+
+    related_submission_id BIGINT
+        REFERENCES submissions(id) ON DELETE SET NULL,
+
+    reporter_id BIGINT,
+
+    details TEXT,
+
+    occurrences INTEGER NOT NULL DEFAULT 1,
+
+    status VARCHAR(20) NOT NULL DEFAULT 'open'
+        CHECK (status IN ('open', 'dismissed', 'actioned')),
+
+    resolution TEXT,
+
+    resolved_by BIGINT,
+
+    resolved_at TIMESTAMPTZ,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+
 -- Safe migrations for existing databases
 
 ALTER TABLE submissions
@@ -174,6 +213,18 @@ ALTER TABLE submissions
 ADD CONSTRAINT chk_submissions_judging_status
 CHECK (judging_status IN ('pending', 'processing', 'done', 'failed'));
 
+ALTER TABLE users
+ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN NOT NULL DEFAULT FALSE;
+
+ALTER TABLE users
+ADD COLUMN IF NOT EXISTS blocked_reason TEXT;
+
+ALTER TABLE users
+ADD COLUMN IF NOT EXISTS blocked_at TIMESTAMPTZ;
+
+ALTER TABLE users
+ADD COLUMN IF NOT EXISTS blocked_by BIGINT;
+
 -- The old table-level UNIQUE counted deleted rows too, so re-sending a
 -- deleted photo failed. Replace it with a partial unique index.
 ALTER TABLE submissions
@@ -204,6 +255,11 @@ WHERE status = 'active';
 CREATE UNIQUE INDEX IF NOT EXISTS uq_judging_runs_running
 ON judging_runs(contest_id)
 WHERE status = 'running';
+
+-- One open automatic report per user/contest/kind (repeats bump a counter).
+CREATE UNIQUE INDEX IF NOT EXISTS uq_violation_auto_open
+ON violation_reports(user_id, contest_id, kind)
+WHERE source = 'auto' AND status = 'open';
 
 
 CREATE TABLE IF NOT EXISTS score_adjustments (
@@ -302,6 +358,16 @@ ON score_adjustments(contest_id);
 
 CREATE INDEX IF NOT EXISTS idx_score_adjustments_submission
 ON score_adjustments(submission_id);
+
+CREATE INDEX IF NOT EXISTS idx_violation_status
+ON violation_reports(status, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_violation_user
+ON violation_reports(user_id);
+
+CREATE INDEX IF NOT EXISTS idx_users_blocked
+ON users(is_blocked)
+WHERE is_blocked = TRUE;
 
 CREATE INDEX IF NOT EXISTS idx_awards_user
 ON awards(user_id);
