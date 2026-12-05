@@ -11,6 +11,7 @@ from app.database import Database
 from app.handlers.access import block_guard
 from app.handlers.admin import register_admin_handlers
 from app.handlers.admin_finalists import register_admin_finalist_handlers
+from app.handlers.admin_settings import register_admin_settings_handlers
 from app.handlers.admin_users import register_admin_user_handlers
 from app.handlers.chat import register_chat_handlers
 from app.handlers.contest import register_contest_handlers
@@ -82,6 +83,7 @@ def main():
     register_admin_handlers(application)
     register_admin_finalist_handlers(application)
     register_admin_user_handlers(application)
+    register_admin_settings_handlers(application)
     register_contest_handlers(application)
     register_submission_handlers(application)
     register_start_handlers(application)
