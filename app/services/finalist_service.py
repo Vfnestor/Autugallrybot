@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from app.config import Config
 from app.services.audit_service import AuditService
+from app.services.awards_service import AwardsService, current_jalali_year
 
 
 class IncompleteJudgingError(ValueError):
@@ -377,6 +378,12 @@ class FinalistService:
                     contest_id,
                 )
 
+                # Same transaction: no awards without a published result.
+                year = current_jalali_year()
+                granted = await AwardsService.grant_for_contest(
+                    connection, contest_id, year
+                )
+
                 participants = await connection.fetch(
                     """
                     SELECT s.id, s.user_id, s.file_id, s.final_score,
@@ -395,7 +402,12 @@ class FinalistService:
                     "results.publish",
                     "contest",
                     contest_id,
-                    {"finalists": finalists, "participants": len(participants)},
+                    {
+                        "finalists": finalists,
+                        "participants": len(participants),
+                        "awards_granted": granted,
+                        "year": year,
+                    },
                     connection=connection,
                 )
                 return contest, participants
