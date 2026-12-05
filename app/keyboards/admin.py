@@ -28,6 +28,8 @@ def admin_menu():
         [InlineKeyboardButton("📋 فهرست مسابقات", callback_data="admin:list")],
         [InlineKeyboardButton("👥 مدیریت کاربران", callback_data="admin:users")],
         [InlineKeyboardButton("🚨 گزارش‌های تخلف", callback_data="admin:reps:open:0")],
+        [InlineKeyboardButton("⚙️ تنظیمات", callback_data="admin:settings")],
+        [InlineKeyboardButton("📈 آمار", callback_data="admin:stats")],
     ])
 
 
@@ -77,6 +79,9 @@ def contest_detail_keyboard(contest_id, allowed_statuses, can_edit=False, status
             [InlineKeyboardButton("📊 وضعیت داوری", callback_data=f"admin:jstat:{contest_id}")],
             [InlineKeyboardButton("🏅 آثار برتر", callback_data=f"admin:top:{contest_id}")],
         ]
+    rows.append([
+        InlineKeyboardButton("📈 آمار مسابقه", callback_data=f"admin:cstats:{contest_id}")
+    ])
     if can_edit:
         rows.append([
             InlineKeyboardButton(
