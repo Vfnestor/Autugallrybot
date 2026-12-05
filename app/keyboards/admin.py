@@ -78,6 +78,7 @@ def contest_detail_keyboard(contest_id, allowed_statuses, can_edit=False, status
         rows += [
             [InlineKeyboardButton("📊 وضعیت داوری", callback_data=f"admin:jstat:{contest_id}")],
             [InlineKeyboardButton("🏅 آثار برتر", callback_data=f"admin:top:{contest_id}")],
+            [InlineKeyboardButton("🎖 امتیازهای افتخاری", callback_data=f"admin:awards:{contest_id}")],
         ]
     rows.append([
         InlineKeyboardButton("📈 آمار مسابقه", callback_data=f"admin:cstats:{contest_id}")
