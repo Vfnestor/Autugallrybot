@@ -327,6 +327,11 @@ CREATE TABLE IF NOT EXISTS annual_scores (
     UNIQUE(user_id, year)
 );
 
+-- One award per submission per contest (makes granting idempotent).
+CREATE UNIQUE INDEX IF NOT EXISTS uq_awards_contest_submission
+ON awards(contest_id, submission_id)
+WHERE submission_id IS NOT NULL;
+
 
 CREATE TABLE IF NOT EXISTS system_settings (
 
@@ -371,6 +376,12 @@ WHERE is_blocked = TRUE;
 
 CREATE INDEX IF NOT EXISTS idx_awards_user
 ON awards(user_id);
+
+CREATE INDEX IF NOT EXISTS idx_awards_contest
+ON awards(contest_id);
+
+CREATE INDEX IF NOT EXISTS idx_annual_scores_year
+ON annual_scores(year, total_points DESC);
 
 CREATE INDEX IF NOT EXISTS idx_contests_status
 ON contests(status);
