@@ -26,6 +26,7 @@ def admin_menu():
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("➕ ساخت مسابقه جدید", callback_data="admin:new")],
         [InlineKeyboardButton("📋 فهرست مسابقات", callback_data="admin:list")],
+        [InlineKeyboardButton("📅 زمان‌بندی", callback_data="admin:jobs:0")],
         [InlineKeyboardButton("👥 مدیریت کاربران", callback_data="admin:users")],
         [InlineKeyboardButton("🚨 گزارش‌های تخلف", callback_data="admin:reps:open:0")],
         [InlineKeyboardButton("⚙️ تنظیمات", callback_data="admin:settings")],
@@ -82,6 +83,9 @@ def contest_detail_keyboard(contest_id, allowed_statuses, can_edit=False, status
         ]
     rows.append([
         InlineKeyboardButton("📈 آمار مسابقه", callback_data=f"admin:cstats:{contest_id}")
+    ])
+    rows.append([
+        InlineKeyboardButton("📅 زمان‌بندی", callback_data=f"admin:jobs:{contest_id}")
     ])
     if can_edit:
         rows.append([
