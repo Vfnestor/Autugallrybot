@@ -1,3 +1,5 @@
+import os
+
 from telegram import Update
 from telegram.ext import (
     Application,
@@ -105,10 +107,31 @@ def main():
     register_scheduler(application)
 
     logger.info("Bot is ready.")
-    application.run_polling(
-        allowed_updates=Update.ALL_TYPES,
-        drop_pending_updates=False,
-    )
+
+    # ---------------------------------------------------------
+    # اجرا: روی Render با Webhook، روی سیستم خودت با Polling
+    # ---------------------------------------------------------
+    render_url = os.environ.get("RENDER_EXTERNAL_URL")
+    port = int(os.environ.get("PORT", "10000"))
+
+    if render_url:
+        base_url = render_url.rstrip("/")
+        webhook_path = "/webhook"
+        logger.info("Running with Webhook on %s%s", base_url, webhook_path)
+        application.run_webhook(
+            listen="0.0.0.0",
+            port=port,
+            url_path=webhook_path,
+            webhook_url=f"{base_url}{webhook_path}",
+            allowed_updates=Update.ALL_TYPES,
+            drop_pending_updates=False,
+        )
+    else:
+        logger.info("RENDER_EXTERNAL_URL not set, running with Polling.")
+        application.run_polling(
+            allowed_updates=Update.ALL_TYPES,
+            drop_pending_updates=False,
+        )
 
 
 if __name__ == "__main__":
