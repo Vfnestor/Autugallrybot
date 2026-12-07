@@ -8,6 +8,7 @@ from telegram.ext import (
     TypeHandler,
 )
 
+from app.handlers.group_trigger import register_group_trigger_handlers
 from app.config import Config, logger
 from app.database import Database
 from app.handlers.access import block_guard
@@ -96,6 +97,7 @@ def main():
     register_contest_handlers(application)
     register_submission_handlers(application)
     # Before start handlers: these replace the "menu:..." placeholders.
+    register_group_trigger_handlers(application)
     register_leaderboard_handlers(application)
     register_gallery_handlers(application)
     register_start_handlers(application)
