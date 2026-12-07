@@ -12,6 +12,7 @@ from app.handlers.access import block_guard
 from app.handlers.admin import register_admin_handlers
 from app.handlers.admin_awards import register_admin_awards_handlers
 from app.handlers.admin_finalists import register_admin_finalist_handlers
+from app.handlers.admin_schedule import register_admin_schedule_handlers
 from app.handlers.admin_settings import register_admin_settings_handlers
 from app.handlers.admin_users import register_admin_user_handlers
 from app.handlers.chat import register_chat_handlers
@@ -22,6 +23,7 @@ from app.handlers.profile import register_profile_handlers
 from app.handlers.registration import register_registration_handlers
 from app.handlers.start import register_start_handlers
 from app.handlers.submissions import register_submission_handlers
+from app.services.scheduler_runner import register_scheduler
 
 
 async def post_init(application: Application):
@@ -88,6 +90,7 @@ def main():
     register_admin_user_handlers(application)
     register_admin_settings_handlers(application)
     register_admin_awards_handlers(application)
+    register_admin_schedule_handlers(application)
     register_contest_handlers(application)
     register_submission_handlers(application)
     # Before start handlers: these replace the "menu:..." placeholders.
@@ -97,6 +100,9 @@ def main():
     register_chat_handlers(application)
     application.add_handler(CommandHandler("health", health_command))
     application.add_error_handler(error_handler)
+
+    # Automatic contest lifecycle (DB-backed, restart-safe).
+    register_scheduler(application)
 
     logger.info("Bot is ready.")
     application.run_polling(
