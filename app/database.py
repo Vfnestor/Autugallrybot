@@ -171,6 +171,45 @@ CREATE TABLE IF NOT EXISTS violation_reports (
 );
 
 
+CREATE TABLE IF NOT EXISTS scheduled_jobs (
+
+    id BIGSERIAL PRIMARY KEY,
+
+    job_type VARCHAR(50) NOT NULL,
+
+    contest_id BIGINT NOT NULL
+        REFERENCES contests(id) ON DELETE CASCADE,
+
+    planned_at TIMESTAMPTZ NOT NULL,
+
+    run_at TIMESTAMPTZ NOT NULL,
+
+    status VARCHAR(20) NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'running', 'done', 'failed',
+                          'skipped', 'cancelled', 'disabled')),
+
+    attempts INTEGER NOT NULL DEFAULT 0,
+
+    max_attempts INTEGER NOT NULL DEFAULT 3,
+
+    locked_by VARCHAR(100),
+
+    started_at TIMESTAMPTZ,
+
+    heartbeat_at TIMESTAMPTZ,
+
+    finished_at TIMESTAMPTZ,
+
+    result TEXT,
+
+    last_error TEXT,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    UNIQUE (contest_id, job_type)
+);
+
+
 -- Safe migrations for existing databases
 
 ALTER TABLE submissions
@@ -373,6 +412,13 @@ ON violation_reports(user_id);
 CREATE INDEX IF NOT EXISTS idx_users_blocked
 ON users(is_blocked)
 WHERE is_blocked = TRUE;
+
+CREATE INDEX IF NOT EXISTS idx_scheduled_jobs_due
+ON scheduled_jobs(run_at)
+WHERE status = 'pending';
+
+CREATE INDEX IF NOT EXISTS idx_scheduled_jobs_status
+ON scheduled_jobs(status);
 
 CREATE INDEX IF NOT EXISTS idx_awards_user
 ON awards(user_id);
