@@ -16,6 +16,7 @@ from app.handlers.admin_settings import register_admin_settings_handlers
 from app.handlers.admin_users import register_admin_user_handlers
 from app.handlers.chat import register_chat_handlers
 from app.handlers.contest import register_contest_handlers
+from app.handlers.gallery import register_gallery_handlers
 from app.handlers.leaderboard import register_leaderboard_handlers
 from app.handlers.profile import register_profile_handlers
 from app.handlers.registration import register_registration_handlers
@@ -89,8 +90,9 @@ def main():
     register_admin_awards_handlers(application)
     register_contest_handlers(application)
     register_submission_handlers(application)
-    # Before start handlers: replaces the "menu:leaderboard" placeholder.
+    # Before start handlers: these replace the "menu:..." placeholders.
     register_leaderboard_handlers(application)
+    register_gallery_handlers(application)
     register_start_handlers(application)
     register_chat_handlers(application)
     application.add_handler(CommandHandler("health", health_command))
