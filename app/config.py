@@ -15,6 +15,13 @@ def _int_env(name: str, default: int) -> int:
         raise ValueError(f"{name} must be an integer") from exc
 
 
+def _bool_env(name: str, default: bool) -> bool:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    return value.strip().lower() in ("1", "true", "yes", "on")
+
+
 AI_PROVIDER_NAMES = {"gemini", "openrouter", "openai"}
 
 
@@ -46,6 +53,10 @@ class Config:
     CHAT_OPEN_HOUR = _int_env("CHAT_OPEN_HOUR", 17)
     CHAT_CLOSE_HOUR = _int_env("CHAT_CLOSE_HOUR", 24)
     LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").strip().upper()
+
+    # --- Scheduler --------------------------------------------------------
+    SCHEDULER_ENABLED = _bool_env("SCHEDULER_ENABLED", True)
+    SCHEDULER_TICK_SECONDS = _int_env("SCHEDULER_TICK_SECONDS", 30)
 
     # --- AI judging -------------------------------------------------------
     AI_PROVIDER = os.getenv("AI_PROVIDER", "gemini").strip().lower()
@@ -86,6 +97,8 @@ class Config:
             raise ValueError("MAX_FILE_SIZE_MB must be between 1 and 20")
         if cls.TOP_FINALISTS < 1:
             raise ValueError("TOP_FINALISTS must be positive")
+        if not 10 <= cls.SCHEDULER_TICK_SECONDS <= 300:
+            raise ValueError("SCHEDULER_TICK_SECONDS must be between 10 and 300")
 
         if cls.AI_PROVIDER not in AI_PROVIDER_NAMES:
             raise ValueError(
